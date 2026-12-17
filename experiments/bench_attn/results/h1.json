@@ -1,0 +1,57 @@
+{
+  "shapes": {
+    "B": 1,
+    "SQ": 6032,
+    "SK": 27144,
+    "H": 12,
+    "D": 128
+  },
+  "warm": 20,
+  "iters": 50,
+  "dry": false,
+  "peaks_tops": {
+    "int8": 838.0,
+    "fp8_fp32acc": 419.0,
+    "fp8_fp16acc": 838.0,
+    "bf16": 209.5
+  },
+  "flops_attn_per_call": 1005973143552.0,
+  "rows": [
+    {
+      "name": "sageattn (INT8 QK + FP8 PV)",
+      "ms": 2.090190124511719,
+      "flops": 1005973143552.0,
+      "tops": 481.28308126372065,
+      "peak_key": "int8",
+      "peak": 838.0,
+      "pct_peak": 57.43234859948934,
+      "note": "quant + kernel"
+    },
+    {
+      "name": "INT8 QK^T  torch._int_mm x H",
+      "ms": 6.8325244140625,
+      "flops": 502986571776.0,
+      "tops": 73.61650559795555,
+      "peak_key": "int8",
+      "peak": 838.0,
+      "pct_peak": 8.78478587087775,
+      "note": "s32 out, no scaling"
+    },
+    {
+      "name": "FP8 P@V   torch._scaled_mm x H",
+      "ms": 2.228599090576172,
+      "flops": 503134814208.0,
+      "tops": 225.7628194929945,
+      "peak_key": "fp8_fp32acc",
+      "peak": 419.0,
+      "pct_peak": 53.88134116777911,
+      "note": "K padded 27144->27152, fp32 acc"
+    }
+  ],
+  "qk_ms": 6.8325244140625,
+  "pv_ms": 2.228599090576172,
+  "sage_ms": 2.090190124511719,
+  "exposed_softmax_ms": -6.9709333801269535,
+  "exposed_pct": -333.5071436028053,
+  "ideal_int8_peak_ms": 1.2004452787016706
+}
