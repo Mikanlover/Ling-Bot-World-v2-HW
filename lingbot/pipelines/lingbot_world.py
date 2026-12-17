@@ -161,6 +161,8 @@ class LingBotWorldPipeline:
       chunk_gate(chunk_id) is called before each chunk's pose sample and may block
     """
 
+    SUPPORTS_PROMPT_PROVIDER = True   # storm-rider: adds prompt_provider / preencode_prompts hooks
+
     def __init__(self, config, checkpoint_dir, device_id=0, rank=0, t5_cpu=False, pipe_dtype=torch.bfloat16,
                  local_attn_size=-1, sink_size=0, assets_dir=None, decoder_device_id=None):
         self.device = torch.device(f"cuda:{device_id}")
@@ -204,6 +206,8 @@ class LingBotWorldPipeline:
         self.frame_sink = None
         self.pose_provider = None
         self.chunk_gate = None
+        self.prompt_provider = None   # prompt_provider(chunk_id) -> prompt text, pre-encoded below
+        self.preencode_prompts = []   # extra prompt strings encoded before the loop, not mid-run
         self._y_cache = None  # (key, y): the I2V conditioning latent is a pure function of (image, F, h, w)
 
         self.model = load_dit_model(WanModelFast, checkpoint_dir, config.fast_checkpoint, config, torch.bfloat16,
@@ -370,7 +374,11 @@ class LingBotWorldPipeline:
         late_sample = os.environ.get("LINGBOT_LATE_SAMPLE", "1") if self.device.type == "cuda" else ""
         late_sample = late_sample if late_sample in ("1", "force") else ""
 
-        context = self._encode_prompts([input_prompt])[0]
+        _extra = [p for p in getattr(self, "preencode_prompts", []) if p != input_prompt]
+        _contexts = self._encode_prompts([input_prompt] + _extra)
+        context = _contexts[0]
+        prompt_contexts = dict(zip([input_prompt] + _extra, _contexts))
+        current_prompt = input_prompt
 
         # The provided intrinsics are for the original 480p image; transform them to (h, w).
         Ks = torch.from_numpy(np.load(os.path.join(action_path, "intrinsics.npy"))).float()
@@ -480,6 +488,13 @@ class LingBotWorldPipeline:
                     emb = rearrange(emb, 'f (h c1) (w c2) c -> (f h w) (c c1 c2)', c1=int(h // lat_h), c2=int(w // lat_w))
                     current_c2ws_plucker_emb = rearrange(emb[None], 'b (f h w) c -> b c f h w',
                                                          f=chunk_size, h=lat_h, w=lat_w).to(self.param_dtype)
+                if self.prompt_provider is not None:
+                    want = self.prompt_provider(chunk_id)
+                    if want and want != current_prompt and want in prompt_contexts:
+                        context = prompt_contexts[want]
+                        current_prompt = want
+                        with torch.amp.autocast('cuda', dtype=self.param_dtype), torch.no_grad():
+                            self.model.init_crossattn_cache([context[0]] * batch_size, cross_kv_cache)
                 kwargs = {
                     'context': [context[0]] * batch_size,
                     'seq_len': max_seq_len,

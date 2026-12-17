@@ -1,0 +1,112 @@
+# Storm Rider
+
+A closed-loop dragon-riding game built around the LingBot-World 2.0 (1.3B) real-time world model.
+
+Ride a dragon along a winding course: fly through at least 5 of 8 rings, dodge or shoot the orbs.
+A storm breaks after ring 4. The AI model draws the far landscape; we draw the dragon, rings,
+enemies, light effects, rain, lightning and HUD at 60 FPS and composite them over the neural stream.
+
+**Local mode** uses `FakeFeed`: a photographic lake plate with the engine's published timing and the
+same frame/pose contract, so the whole game runs on the laptop without a GPU.
+**Live mode** reads frames from the real LingBot-World engine on the RTX 5090 (see below).
+
+## Run locally (no GPU)
+
+```bash
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+.venv/bin/python main.py                  # play
+.venv/bin/python main.py --demo shots     # no window, autopilot, saves screenshots
+.venv/bin/python lag_study.py             # lag simulation, no GPU
+.venv/bin/pip install pytest && .venv/bin/python -m pytest tests
+```
+
+Controls: WASD or arrows move, Space fires, R restarts, F1 toggles telemetry, F2 toggles the
+latency-hiding warp, Esc quits.
+
+`--demo` also accepts `--shots 5,15,30,45,57` and `--seconds 70`; a run lasts 56 s.
+
+## Run live on the RTX 5090
+
+Use the engine's `.venv` (it already has torch, pygame and the model dependencies); add ModernGL
+to it once. The prompt-switch hooks are already applied to `lingbot/pipelines/lingbot_world.py`
+on this branch.
+
+```bash
+# from the repository root (the folder containing lingbot/ and storm-rider/)
+.venv/bin/pip install moderngl
+
+# play on the 5090 (first start compiles ~2.5 min, later ~35 s)
+.venv/bin/python storm-rider/play_live.py
+
+# 2+ minute stability run without a window (autopilot, auto-restart between runs)
+.venv/bin/python storm-rider/play_live.py --headless 130 --loop --timing-tsv /tmp/storm_live.tsv
+```
+
+The live launcher uses the lake scene (`examples/03`) as the first frame, plans camera poses with
+the same `PosePlanner` as the local prototype, and tags every generated frame with the rotation it
+was drawn for. If a seed image other than 16:9 is used, the engine output size changes and
+`camera.py` must be adapted.
+
+## Files
+
+| File | Contents |
+|---|---|
+| `camera.py` | SE(3) poses, pinhole and OpenGL projection, warp homography, course and flight physics |
+| `feed.py` | frame buffer, pose planner, local photographic fake feed |
+| `engine_feed.py` | bridge to the real engine: pose provider, plan→frame tag, consumer thread |
+| `game.py` | rules, no graphics |
+| `render.py` | background warp, 3D rings/enemies, additive light sprites, photographic dragon layers, post shaders, HUD |
+| `play_live.py` | live window / headless launcher for the 5090 |
+| `main.py` | local window and `--demo` autopilot |
+| `lag_study.py` | simulated latency-hiding study (no GPU) |
+| `tools/make_assets.py` | rebuilds `assets/` from the engine's example images |
+| `patches/engine_prompt_switch.patch` | adds pre-encoded prompt switching to `lingbot_world.py` |
+| `tests/` | camera, game, buffer, pose-provider and engine-bridge tests (CPU) |
+
+## Camera and latency hiding
+
+The AI view arrives about 1.4 s after input. The course is precomputed, so `PosePlanner` predicts the
+view the rider will have when each chunk is shown; each frame stores the rotation `R` it was drawn
+for. The background shader warps the frame to the live camera with the pure-rotation homography
+
+    H = K_now R_frame^T R_now K_frame^-1
+
+and a 1.3× zoom leaves a spare border. The dragon cutout moves immediately with the stick, masking
+the wait visually.
+
+Lag simulation (`lag_study.py`, 0.98 s chunk, 1.38 s input→AI frame delay):
+
+| View lean when dodging | Predicting poses | Mean part of screen the AI frame misses |
+|---|---|---|
+| 3 deg | no | 4.1 % |
+| 3 deg | yes | 0.0 % |
+| 6 deg | no | 5.5 % |
+| 6 deg | yes | 0.5 % |
+
+An earlier free-flight version (turning at 12 deg/s, same zoom, prediction on) missed 9.5 %.
+
+## Graphics / CG integration
+
+- **SE(3) camera kinematics**: OpenCV-convention camera-to-world poses, pinhole intrinsics,
+  per-latent framewise relative poses fed to the model; spring-damper lateral/vertical flight.
+- **Pose prediction + homography**: predicts the future view and warps each neural frame to the
+  live camera, with a zoom border.
+- **Hybrid compositing**: photographic dragon cutout (three alpha layers extracted from the
+  example still with traced masks + GrabCut) composited over the neural stream; parallax/bank
+  responds to input immediately.
+- **Light sprites**: procedural additive billboards for orbs, fireballs and explosions instead of
+  opaque primitives.
+- **GLSL post pipeline**: storm desaturation, rain streaks, lightning flash, chromatic aberration,
+  damage vignette, grain.
+- **HUD / telemetry**: screen FPS, AI video FPS, chunk ms, input→AI-frame delay, buffer depth,
+  underruns/dropped, prompt state, warp toggle, input overlay.
+- **Closed loop**: ring-plane crossing tests, ray-sphere fireball hits, HP/damage, win/lose,
+  restart, storm trigger at ring 4 → prompt switch (patched engine) + shader storm.
+
+## Known limitations / next checks
+
+Not yet measured on the 5090: live s/chunk and peak VRAM with a 75 s rollout, prompt-switch
+behaviour, warp angle calibration, pitch sign, and rendering speed while the model runs on the
+same GPU. The default seed uses `examples/03` intrinsics (`fx≈415.5`), so the hard-coded
+`camera.K_MODEL` (from `examples/05`, `fx≈502.9`) must be aligned with the chosen seed before
+live recording.

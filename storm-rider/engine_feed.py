@@ -1,0 +1,218 @@
+"""Bridge between the real LingBot-World engine and the game.
+
+The engine's `LiveSource` emits RGB frames chunk by chunk (16 frames per chunk, 13 in the
+first chunk of a rollout) and calls `pipe.pose_provider(chunk_id, n_latents)` once per chunk.
+This module replaces that provider with the game's own `PosePlanner`, so the world is rendered
+for where the rider will be when the frames are actually shown, and labels every emitted frame
+with the camera rotation it was generated for. The renderer's homography warp then turns that
+rotation into the live camera rotation.
+
+Nothing here imports torch or the engine until `build_live_source()` is called, so the module
+and its tests run on the laptop.
+"""
+import os
+import sys
+import threading
+import time
+
+import numpy as np
+
+from camera import rotation
+from feed import AIFrame, LATENTS, PosePlanner
+
+
+class _Control:
+    """Minimal stand-in for InputState accepted by LiveSource when make_pose_provider is patched."""
+
+    def __init__(self):
+        self.slots = LATENTS
+        self.playback_rate = 1.0
+        self.chunk_offset = 0
+        self.consumed = []
+
+
+class EngineFeed:
+    def __init__(self, buffer, sample_input, frame_num=1201, chunk_size=LATENTS, predict=True):
+        self.buffer, self.sample_input = buffer, sample_input
+        self.planner = PosePlanner(predict)
+        self.frame_num, self.chunk_size = frame_num, chunk_size
+        self.source = None
+        self.prompt = "calm"
+        self.prompts = {}
+        self.prompt_switch_available = False
+        self._prompt_name = "calm"
+        self.chunk_ms = 0.0
+        self.alive = False
+        self.plans = {}
+        self._next_gid = 0
+        self._reset = False
+        self._wait_reset = False
+        self._seen_first = False
+        self._lock = threading.Lock()
+        self._thread = None
+        self._control = _Control()
+        self.warmup_dropped = 0
+        self.frames_seen = 0
+
+    @property
+    def control(self):
+        return self._control
+
+    def attach(self, source):
+        self.source = source
+        self._control.chunk_offset = getattr(source, "_chunk_base", 0)
+        return self
+
+    # --- called by the engine, on the generation thread, at each chunk start -------------
+    def pose_provider(self, chunk_id, n_latents):
+        if self._reset and chunk_id > 0:
+            self._reset = False
+            self._wait_reset = True
+            self.planner = PosePlanner(self.planner.predict)
+            from lingbot.play.control import RolloutReset  # engine package, present on the 5090
+            raise RolloutReset()
+        if chunk_id == 0:
+            if self._seen_first:
+                self.planner = PosePlanner(self.planner.predict)
+            self._seen_first = True
+            self._reset = False
+        cam, steer = self.sample_input()
+        t0 = time.monotonic()
+        plan = self.planner.plan(cam, steer, self.buffer.lateness)
+        poses = self.planner.model_poses(plan)
+        if chunk_id == 0:                       # first latent of a rollout is the seed anchor
+            poses = poses.copy()
+            poses[0] = np.eye(4, dtype=np.float32)
+        frames = self.planner.frames(plan, t0)
+        if chunk_id == 0:                       # 1 + 4 + 4 + 4 frames in a rollout's first chunk
+            anchor = (rotation(*plan[0][0]), frames[0][0][1])
+            flat = [anchor] + [item for latent in frames[1:] for item in latent]
+        else:
+            flat = [item for latent in frames for item in latent]
+        gid = self._next_gid
+        self._next_gid += 1
+        with self._lock:
+            self.plans[gid] = (flat, t0, int(chunk_id))
+            for k in [k for k in self.plans if k < gid - 6]:
+                del self.plans[k]
+        return np.ascontiguousarray(poses, dtype=np.float32)
+
+    # --- consumer thread: engine frames -> game buffer ------------------------------------
+    def start(self):
+        if self.source is None:
+            raise RuntimeError("engine source not attached")
+        self.alive = True
+        self._thread = threading.Thread(target=self._run, name="engine-feed", daemon=True)
+        self._thread.start()
+
+    def _run(self):
+        try:
+            for f in self.source.frames():
+                if not self.alive:
+                    break
+                ready = getattr(self.source, "ready", None)
+                if ready is not None and not ready.is_set():
+                    self.warmup_dropped += 1
+                    continue
+                with self._lock:
+                    rec = self.plans.get(f.chunk)
+                if rec is None:
+                    continue
+                flat, t0, local_chunk = rec
+                if self._wait_reset:
+                    if local_chunk != 0:
+                        continue
+                    self._wait_reset = False
+                R, t_target = flat[min(int(f.idx), len(flat) - 1)]
+                self.buffer.push(AIFrame(rgb=f.rgb, R=R, t_input=t0, t_target=t_target))
+                self.frames_seen += 1
+                rows = getattr(self.source, "timing_rows", None)
+                if rows:
+                    spc = rows[-1].get("s_per_chunk")
+                    if spc and spc == spc:
+                        self.chunk_ms = spc * 1000.0
+        finally:
+            self.alive = False
+
+    def set_prompt(self, name):
+        if self.prompt_switch_available:
+            self._prompt_name = name
+            self.prompt = name
+        else:
+            self.prompt = "calm"                # the unpatched engine keeps one prompt per rollout
+
+    def prompt_provider(self, chunk_id):
+        """Called by the patched engine at each chunk start; returns the prompt text to use."""
+        return self.prompts.get(self._prompt_name)
+
+    def restart(self):
+        self.buffer.clear()
+        self.planner = PosePlanner(self.planner.predict)
+        self._reset = True
+        self._wait_reset = True
+        self._prompt_name = "calm"
+        self.prompt = "calm"
+
+    def stop(self, timeout=10.0):
+        self.alive = False
+        if self.source is not None:
+            try:
+                self.source.close(timeout=timeout)
+            except Exception:
+                pass
+        if self._thread is not None:
+            self._thread.join(timeout=timeout)
+
+
+STORM_SUFFIX = ("The weather has suddenly broken into a violent thunderstorm over the same place: dark towering "
+                "storm clouds, heavy driving rain, lightning flashes across the mountains, rough wind-swept water "
+                "and dramatic cold light.")
+
+
+def build_live_source(engine_root, engine_feed, scene="lake", image=None, action_path=None,
+                      prompt=None, storm_prompt=None, frame_num=1201, chunk_size=LATENTS, seed=42,
+                      ckpt_dir=None, assets_dir=None, decoder_gpu=None, loop=True,
+                      timing_tsv=None):
+    """Build the engine's real GPU pipeline + LiveSource with EngineFeed's pose provider.
+
+    Call this on the 5090 PC, inside a process using the engine's `.venv`.
+    """
+    engine_root = os.path.abspath(engine_root)
+    if engine_root not in sys.path:
+        sys.path.insert(0, engine_root)
+    os.environ.setdefault("TORCHINDUCTOR_CACHE_DIR", os.path.join(engine_root, ".inductor_cache"))
+    os.environ["PATH"] = "/usr/local/cuda/bin:" + os.environ.get("PATH", "")
+    from PIL import Image
+    import lingbot.play.control as control_mod
+    import lingbot.play.live as live
+    from lingbot.cli import SCENES
+
+    scene_rel = SCENES[scene]
+    scene_dir = os.path.join(engine_root, scene_rel)
+    image = image or os.path.join(scene_dir, "image.jpg")
+    action_path = action_path or scene_dir
+    prompt = prompt or open(os.path.join(scene_dir, "prompt.txt")).read().strip()
+    ckpt_dir = ckpt_dir or os.path.join(engine_root, "weights", "lingbot-world-v2-1.3b-causal-fast")
+    assets_dir = assets_dir or os.path.join(engine_root, "weights", "lingbot-world-v2-14b-causal-fast")
+    print(f"building engine pipeline from {engine_root} (first start compiles ~2.5 min)...", flush=True)
+    img = Image.open(image).convert("RGB")
+    width, height = live.output_size(*img.size)
+    if (width, height) != (832, 464):
+        raise SystemExit(f"seed image must be 16:9 (got output {width}x{height}); camera.py assumes 832x464")
+    pipe = live.build_pipe(ckpt_dir, assets_dir, preset="fast", decoder_device_id=decoder_gpu)
+    if getattr(pipe, "SUPPORTS_PROMPT_PROVIDER", False):
+        storm_prompt = storm_prompt or (prompt + " " + STORM_SUFFIX)
+        engine_feed.prompts = {"calm": prompt, "storm": storm_prompt}
+        engine_feed.prompt_switch_available = True
+        pipe.preencode_prompts = [storm_prompt]
+        pipe.prompt_provider = engine_feed.prompt_provider
+    orig = control_mod.make_pose_provider
+    control_mod.make_pose_provider = lambda state, planner=None, walltime=None: engine_feed.pose_provider
+    try:
+        src = live.LiveSource(pipe, img, action_path, prompt, frame_num=frame_num, chunk_size=chunk_size,
+                              seed=seed, timing_tsv=timing_tsv, width=width, height=height,
+                              loop=loop, control=engine_feed.control)
+    finally:
+        control_mod.make_pose_provider = orig
+    engine_feed.attach(src)
+    return src, prompt
