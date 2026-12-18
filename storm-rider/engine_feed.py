@@ -164,9 +164,10 @@ class EngineFeed:
             self._thread.join(timeout=timeout)
 
 
-STORM_SUFFIX = ("The weather has suddenly broken into a violent thunderstorm over the same place: dark towering "
-                "storm clouds, heavy driving rain, lightning flashes across the mountains, rough wind-swept water "
-                "and dramatic cold light.")
+STORM_SUFFIX = ("Keep the exact same composition, horizon, distant mountain silhouettes and cloud sea; only the "
+                "weather changes into a violent thunderstorm: dark towering storm clouds overhead, heavy rain "
+                "shafts, lightning flashes illuminating the peaks, dim cold light. The same snowy mountain range "
+                "and endless cloud layer below stay unchanged; do not change the terrain or turn clouds into water.")
 
 
 HERE = os.path.dirname(os.path.abspath(__file__))
