@@ -49,14 +49,18 @@ def key_background(rgb, key="auto", tol=0.12, soft=0.10, bg=None):
         else:
             key = "color"
     if key == "green":
-        score = g - np.maximum(r, b)                # green screen dominance
-        alpha = smoothstep(tol, tol + soft, score)
-        despill = np.clip(np.maximum(r, b), 0, 1)
-        rgb = np.stack([r, np.minimum(g, despill), b], -1)
+        score = g - np.maximum(r, b)                # green screen dominance (high = background)
+        alpha = 1.0 - smoothstep(tol, tol + soft, score)
+        spill = np.clip(score - 0.02, 0.0, 1.0)     # despill only pixels with green dominance
+        g2 = g - spill * np.maximum(0.0, g - (np.maximum(r, b) + 0.08))
+        rgb = np.stack([r, g2, b], -1)
     elif key == "magenta":
-        score = np.minimum(r, b) - g
-        alpha = smoothstep(tol, tol + soft, score)
-        rgb = np.stack([np.minimum(r, np.maximum(g, b) + 0.02), g, np.minimum(b, np.maximum(g, r) + 0.02)], -1)
+        score = np.minimum(r, b) - g                # magenta screen dominance (high = background)
+        alpha = 1.0 - smoothstep(tol, tol + soft, score)
+        spill = np.clip(score - 0.02, 0.0, 1.0)
+        r2 = r - spill * np.maximum(0.0, r - (g + 0.08))
+        b2 = b - spill * np.maximum(0.0, b - (g + 0.08))
+        rgb = np.stack([r2, g, b2], -1)
     elif key in ("white", "black"):
         target = np.array([1.0, 1.0, 1.0] if key == "white" else [0.0, 0.0, 0.0], np.float32)
         dist = np.max(np.abs(rgb - target), axis=-1)
@@ -96,7 +100,7 @@ def main():
         out_rgba = np.dstack([rgb, alpha])
         print(f"keyed background with --key {a.key}: opaque {100 * (alpha > 0.9).mean():.1f}%")
     out_rgba = (np.clip(out_rgba, 0, 1) * 255).astype(np.uint8)
-    surf = pygame.image.frombytes(out_rgba.tobytes(), (out_rgba.shape[1], out_rgba.shape[0]), "RGBA", True)
+    surf = pygame.image.frombytes(out_rgba.tobytes(), (out_rgba.shape[1], out_rgba.shape[0]), "RGBA")
     w, h = [int(v) for v in a.size.lower().split("x")]
     if surf.get_size() != (w, h):
         surf = pygame.transform.smoothscale(surf, (w, h))
