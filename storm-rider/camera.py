@@ -9,9 +9,19 @@ import math
 import numpy as np
 
 W, H = 832, 464                     # frame size the model produces
-# examples/05/intrinsics.npy is for 832x480; the engine rescales y to 464 (get_Ks_transformed)
-FX, FY, CX, CY = 502.9, 503.1 * H / 480, W / 2, H / 2
+# Default seed is examples/03 (lake): its 832x480 intrinsics rescaled to the 832x464 output.
+# Live mode calls intrinsics_from_file() with the chosen action_path so K always matches the seed.
+FX, FY, CX, CY = 415.5298, 415.6922 * H / 480, 415.77786, 239.77779 * H / 480
 K_MODEL = np.array([[FX, 0, CX], [0, FY, CY], [0, 0, 1.0]])
+
+
+def intrinsics_from_file(path, out_w=W, out_h=H):
+    """Load examples/NN/intrinsics.npy (832x480) and rescale it like the engine's get_Ks_transformed."""
+    k = np.load(path)
+    fx, fy, cx, cy = [float(v) for v in k[0]]
+    return np.array([[fx * out_w / 832.0, 0.0, cx * out_w / 832.0],
+                     [0.0, fy * out_h / 480.0, cy * out_h / 480.0],
+                     [0.0, 0.0, 1.0]])
 
 
 def rot_x(a):

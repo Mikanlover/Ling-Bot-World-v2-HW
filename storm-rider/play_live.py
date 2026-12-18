@@ -16,7 +16,8 @@ import moderngl
 import numpy as np
 import pygame
 
-from engine_feed import EngineFeed, build_live_source
+import camera
+from engine_feed import EngineFeed, build_live_source, resolve_paths
 from feed import FrameBuffer
 from game import autopilot
 from main import App
@@ -36,6 +37,10 @@ def default_engine_root():
 
 
 def make_app(ctx, size, args):
+    engine_root = os.path.abspath(args.engine_root)
+    _, action_path, _ = resolve_paths(engine_root, args.scene, args.image, args.action_path)
+    k = camera.intrinsics_from_file(os.path.join(action_path, "intrinsics.npy"))
+    camera.K_MODEL[:] = k                       # warp and 3D projection use the seed's intrinsics
     app = App(ctx, size, seed=args.seed, feed=False)
     engine_feed = EngineFeed(app.buffer, app.sample_input, frame_num=args.frame_num,
                              chunk_size=args.chunk_size, predict=not args.no_predict)

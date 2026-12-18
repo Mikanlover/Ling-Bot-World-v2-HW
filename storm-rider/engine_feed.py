@@ -169,6 +169,16 @@ STORM_SUFFIX = ("The weather has suddenly broken into a violent thunderstorm ove
                 "and dramatic cold light.")
 
 
+def resolve_paths(engine_root, scene="lake", image=None, action_path=None):
+    """Resolve the seed image path, action_path (intrinsics dir) and scene dir for a named scene."""
+    engine_root = os.path.abspath(engine_root)
+    if engine_root not in sys.path:
+        sys.path.insert(0, engine_root)
+    from lingbot.cli import SCENES
+    scene_dir = os.path.join(engine_root, SCENES[scene])
+    return (image or os.path.join(scene_dir, "image.jpg"), action_path or scene_dir, scene_dir)
+
+
 def build_live_source(engine_root, engine_feed, scene="lake", image=None, action_path=None,
                       prompt=None, storm_prompt=None, frame_num=1201, chunk_size=LATENTS, seed=42,
                       ckpt_dir=None, assets_dir=None, decoder_gpu=None, loop=True,
@@ -185,12 +195,8 @@ def build_live_source(engine_root, engine_feed, scene="lake", image=None, action
     from PIL import Image
     import lingbot.play.control as control_mod
     import lingbot.play.live as live
-    from lingbot.cli import SCENES
 
-    scene_rel = SCENES[scene]
-    scene_dir = os.path.join(engine_root, scene_rel)
-    image = image or os.path.join(scene_dir, "image.jpg")
-    action_path = action_path or scene_dir
+    image, action_path, scene_dir = resolve_paths(engine_root, scene, image, action_path)
     prompt = prompt or open(os.path.join(scene_dir, "prompt.txt")).read().strip()
     ckpt_dir = ckpt_dir or os.path.join(engine_root, "weights", "lingbot-world-v2-1.3b-causal-fast")
     assets_dir = assets_dir or os.path.join(engine_root, "weights", "lingbot-world-v2-14b-causal-fast")
