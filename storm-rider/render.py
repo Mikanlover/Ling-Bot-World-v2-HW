@@ -373,10 +373,17 @@ class Renderer:
         bob = math.sin(t * 2.1) * 3.2 + math.sin(t * 4.3) * 1.1
         flap = math.sin(t * 2.0)
         if "dragon_fg" in self.layers:
+            # Bank into the automatic course turns too (not only player steering).
+            dt = .15
+            y0 = cam.course.at(cam.t + dt)[0]
+            y1 = cam.course.at(cam.t - dt)[0]
+            dyaw = (y0 - y1 + math.pi) % (2 * math.pi) - math.pi
+            path_bank = max(-1.0, min(1.0, (dyaw / (2 * dt)) / math.radians(10.0)))
+            bank = max(-1.0, min(1.0, bx + path_bank))
             # Keep the dragon in the lower half (clear view ahead), overscan sideways and anchor the
             # bottom so steering/bobbing can never expose the transparent layer edge.
-            specs = [("dragon_fg", (640, 720), (-4 * bx + .4 * shake, 14 + 4 * by + .3 * bob),
-                      .8 * bx, (1.12, .74))]
+            specs = [("dragon_fg", (640, 720), (-4 * bx + .4 * shake, 18 + 4 * by + .3 * bob),
+                      1.2 * bank, (1.12, .74))]
         else:
             specs = [
                 ("dragon_left", (350, 700), (-4 * bx + shake, -16 * bx + 7 * by + bob * .5), 3.2 * bx + 1.6 * flap, 1.0 + .01 * flap),
