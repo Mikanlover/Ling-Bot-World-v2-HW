@@ -1,10 +1,10 @@
 """Storm Rider on the real LingBot-World 2.0 engine (run on the RTX 5090 PC).
 
-    .venv/bin/python storm-rider/play_live.py
-    .venv/bin/python storm-rider/play_live.py --headless 130 --loop
+    ../Ling-Bot-World-v2-HW/.venv/bin/python play_live.py --engine-root ../Ling-Bot-World-v2-HW
+    ../Ling-Bot-World-v2-HW/.venv/bin/python play_live.py --engine-root ../Ling-Bot-World-v2-HW --headless 130
 
-Run from the repository root with the engine's venv (torch + the model weights); add moderngl once:
-    .venv/bin/pip install moderngl
+Needs the engine's venv (torch + the model weights) plus moderngl in that venv:
+    ../Ling-Bot-World-v2-HW/.venv/bin/pip install moderngl
 """
 import argparse
 import os
@@ -113,14 +113,13 @@ def headless(args):
             if not args.loop:
                 break
             app.restart()
-        if app.buffer.current is None:              # waiting for the first frame of a restarted world
-            time.sleep(.01)
-            last = time.monotonic()
-            continue
         now = time.monotonic()
         dt, last = min(.05, now - last), now
-        steer, fire = autopilot(app.game)
-        app.update(dt, steer, fire)
+        if app.buffer.current is not None:          # a restarted world waits for its first frame
+            steer, fire = autopilot(app.game)
+            app.update(dt, steer, fire)
+        else:
+            steer, fire = (0.0, 0.0), False
         app.renderer.draw(target, app.game, app.buffer.poll(now), steer, now - t0, stats_lines(app, "auto"))
         ctx.finish()
         draws.append((time.monotonic() - now) * 1000)
@@ -145,7 +144,7 @@ def headless(args):
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
-    p.add_argument("--engine-root", default=os.path.abspath(os.path.join(HERE, "..")))
+    p.add_argument("--engine-root", default=os.path.join(HERE, "..", "Ling-Bot-World-v2-HW"))
     p.add_argument("--scene", default="lake")
     p.add_argument("--image", default=None)
     p.add_argument("--action-path", default=None)
