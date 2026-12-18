@@ -24,6 +24,17 @@ from main import App
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
+def default_engine_root():
+    """The engine is either the parent directory (repo layout) or our sibling checkout."""
+    parent = os.path.abspath(os.path.join(HERE, ".."))
+    if os.path.isdir(os.path.join(parent, "lingbot")):
+        return parent
+    sibling = os.path.abspath(os.path.join(HERE, "..", "Ling-Bot-World-v2-HW"))
+    if os.path.isdir(os.path.join(sibling, "lingbot")):
+        return sibling
+    return parent
+
+
 def make_app(ctx, size, args):
     app = App(ctx, size, seed=args.seed, feed=False)
     engine_feed = EngineFeed(app.buffer, app.sample_input, frame_num=args.frame_num,
@@ -144,7 +155,7 @@ def headless(args):
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
-    p.add_argument("--engine-root", default=os.path.join(HERE, "..", "Ling-Bot-World-v2-HW"))
+    p.add_argument("--engine-root", default=default_engine_root())
     p.add_argument("--scene", default="lake")
     p.add_argument("--image", default=None)
     p.add_argument("--action-path", default=None)
