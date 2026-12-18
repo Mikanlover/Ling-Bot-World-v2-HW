@@ -1,45 +1,69 @@
 # Generating a new dragon foreground
 
-Goal: a first-person rider POV image on a clean background so it can be cut out and composited
-over the neural world stream. The model never draws the dragon; this image is only our 2D
+Goal: a first-person rider POV image on a clean background so it can be cut out and composited over
+the neural world stream. The LingBot video model never draws the dragon; this image is only our 2D
 foreground layer.
 
-## Requirements
+## Recommended setup
 
-- 16:9, at least 1280x720 (1920x1080 preferred)
-- Camera position: mounted on the rider's chest/saddle, looking forward over the dragon's neck
-- Foreground fills the bottom/edges: two arms with leather gloves gripping reins, dragon's scaled
-  neck and horned head pointing forward in the center, large leathery wings framing left and right
-- Clean background: transparent PNG (best) or solid chroma green / magenta / white (no sky or
-  landscape) — the extractor keys it out
-- Keep the center/upper-middle relatively clear so rings and orbs stay visible
-- Photorealistic, cinematic daylight; avoid text/logos/watermarks
+- 16:9, 1280×720 or larger (1920×1080 preferred)
+- **Background: flat solid pure magenta `#FF00FF`** — best for our green dragon because magenta never
+  appears in the scales/leather, so the keyer won't eat the dragon. Transparent PNG is also great.
+  Green screen works too, but risks keying through green scales.
+- No shadows/gradients on the background; flat even studio/chroma lighting
+- Generate 3–4 variations, pick the ones with the correct POV and clean silhouette
 
-## Prompt A — first-person POV, chroma background
+## Prompt A — first-person POV (main prompt, copy-paste)
 
-> First-person POV shot from the saddle of a flying dragon: two forearms in worn brown leather
-> gloves grip leather reins in the lower foreground; the dragon's long green-scaled neck and
-> horned head stretch forward in the center; huge leathery wings spread across the left and right
-> edges; photorealistic cinematic film still, sharp scales and leather detail, bright daylight;
-> isolated on a flat uniform bright green chroma-key background, no sky, no clouds, no landscape,
-> no text, 16:9.
+> First-person POV shot from the saddle of a flying dragon: two human forearms in worn dark-brown
+> leather gloves grip leather reins across the lower foreground; the dragon's long emerald-green
+> scaled neck and horned head extend forward in the lower center; huge leathery bat-like wings
+> spread across the left and right edges of the frame; photorealistic cinematic film still, sharp
+> scales and leather detail, natural daylight; composed so the upper half of the frame is open
+> empty space above the dragon; isolated on a completely flat solid pure magenta chroma-key
+> background (#FF00FF), no sky, no clouds, no landscape, no shadows on the background, no text,
+> no watermark, 16:9.
 
-## Prompt B — chase-cam style (also works if placed at the bottom of frame)
+## Prompt B — chase-cam / rear view (alternative)
 
 > Rear view of a rider on a huge emerald-scaled dragon flying forward, seen from just above and
-> behind the rider's shoulders: the dragon's neck, horned head and vast bat-like wings spread
-> ahead, rider's gloved hands on reins visible; photorealistic fantasy film still, cinematic
-> lighting; isolated on a flat solid green screen background, no landscape, no sky, 16:9.
+> behind the rider's shoulders: the dragon's long neck, horned head and vast leathery wings spread
+> ahead, rider's gloved hands on leather reins visible at the bottom; photorealistic fantasy film
+> still, cinematic daylight, upper half of the frame open; isolated on a flat solid pure magenta
+> chroma-key background (#FF00FF), no landscape, no sky, no text, 16:9.
 
-## Processing
+## Negative prompt (if your tool has one)
+
+> landscape, mountains, sky, clouds, water, scenery, full body, third person, side view, dragon
+> facing camera, rider face, helmet, multiple dragons, text, watermark, logo, blurry, motion blur,
+> extra limbs, shadows on background, gradient background
+
+## Tools
+
+- **ChatGPT / Gemini / Google Imagen / Firefly:** paste Prompt A, ask for a 16:9 image, generate
+  several variations. Don't ask for transparency; magenta background is easier.
+- **Midjourney:** paste Prompt A, add `--ar 16:9 --style raw --v 6.1`, upscale the best 1–2.
+- **Stable Diffusion / Flux (local or hosted):** Prompt A, 1280×720 or 1344×768, standard negative
+  prompt from above.
+
+## What to avoid
+
+- Dragon facing the camera / full-body third-person / side view
+- Background scenery behind the dragon (hard to key out)
+- Dragon filling the whole frame (keep upper middle clear for rings and orbs)
+- Watermarks, text, signatures, strong shadows on the background
+
+## Where to put files
+
+Save candidates as `storm-rider/assets/dragon_src/candidate_1.png` (or `.jpg`), etc.
+Then we run:
 
 ```bash
+# magenta screen (recommended)
+python tools/extract_foreground.py assets/dragon_src/candidate_1.png --key magenta --tol 0.10 --soft 0.08
 # transparent PNG
-python tools/extract_foreground.py path/to/dragon.png
-# green-screen JPG/PNG
-python tools/extract_foreground.py path/to/dragon.jpg --key green --tol 0.10 --soft 0.08
-# anything else: inspect the preview and tune --tol / --soft, or --key white / black / magenta
+python tools/extract_foreground.py assets/dragon_src/candidate_1.png
 ```
 
-`assets/dragon_fg.png` is picked automatically by `render.py`; the old 3-layer example cutout
-stays as a fallback until you remove it.
+This writes `assets/dragon_fg.png`, which `render.py` picks automatically; the old 3-layer example
+cutout stays as fallback until replaced.
