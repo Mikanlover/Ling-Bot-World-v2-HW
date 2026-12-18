@@ -172,15 +172,16 @@ def facing(d):
 def layer_matrix(screen, tex, pivot, shift, rot_deg, zoom):
     """Inverse of the texture-to-screen transform for one foreground layer.
 
-    pivot: rotation/zoom centre in texture pixels; shift: screen pixels; returns
-    M mapping a screen pixel (y down) to a texture pixel (y down)."""
+    pivot: rotation/zoom centre in texture pixels; shift: screen pixels; zoom is a scalar or
+    (zx, zy); returns M mapping a screen pixel (y down) to a texture pixel (y down)."""
     w, h = screen
     tw, th = tex
     base = np.array([[w / tw, 0, 0], [0, h / th, 0], [0, 0, 1.0]])
     ps = base @ np.array([pivot[0], pivot[1], 1.0])
     c, s = math.cos(math.radians(rot_deg)), math.sin(math.radians(rot_deg))
     R = np.array([[c, -s, 0], [s, c, 0], [0, 0, 1.0]])
-    S = np.diag([zoom, zoom, 1.0])
+    zx, zy = zoom if isinstance(zoom, (tuple, list)) else (zoom, zoom)
+    S = np.diag([zx, zy, 1.0])
     T1 = np.array([[1, 0, ps[0] + shift[0]], [0, 1, ps[1] + shift[1]], [0, 0, 1.0]])
     T0 = np.array([[1, 0, -ps[0]], [0, 1, -ps[1]], [0, 0, 1.0]])
     return np.linalg.inv(T1 @ R @ S @ T0 @ base)
@@ -372,7 +373,10 @@ class Renderer:
         bob = math.sin(t * 2.1) * 3.2 + math.sin(t * 4.3) * 1.1
         flap = math.sin(t * 2.0)
         if "dragon_fg" in self.layers:
-            specs = [("dragon_fg", (640, 710), (-6 * bx + shake, 10 * by + bob), 1.8 * bx, 1.0 + .008 * by)]
+            # Keep the dragon in the lower half (clear view ahead), overscan sideways and anchor the
+            # bottom so steering/bobbing can never expose the transparent layer edge.
+            specs = [("dragon_fg", (640, 720), (-4 * bx + .4 * shake, 14 + 4 * by + .3 * bob),
+                      .8 * bx, (1.12, .74))]
         else:
             specs = [
                 ("dragon_left", (350, 700), (-4 * bx + shake, -16 * bx + 7 * by + bob * .5), 3.2 * bx + 1.6 * flap, 1.0 + .01 * flap),

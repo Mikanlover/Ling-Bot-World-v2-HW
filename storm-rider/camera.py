@@ -90,7 +90,8 @@ class Course:
         wave = lambda periods, amps: sum(a * np.sin(2 * np.pi * t / T + p) - a * np.sin(p)
                                          for T, a, p in zip(periods, amps, rng.uniform(0, 6.28, len(amps))))
         self.yaw = ease * wave((31, 17), (math.radians(26), math.radians(8)))
-        self.pitch = ease * wave((23, 13), (math.radians(5), math.radians(2)))
+        # Gentle, mostly upward pitch: keeps the AI view on the horizon/sky instead of the lake surface/forest.
+        self.pitch = ease * (math.radians(2.2) + wave((27, 17), (math.radians(2.0), math.radians(0.8))))
         fwd = np.stack([np.sin(self.yaw) * np.cos(self.pitch), -np.sin(self.pitch), np.cos(self.yaw) * np.cos(self.pitch)], 1)
         self.pos = np.cumsum(fwd * speed * self.DT, axis=0)
 
@@ -108,7 +109,7 @@ class FlightCamera:
     into the movement. That lean is the only rotation the model cannot know in advance."""
     RESPONSE = 4.0                        # 1/s, how fast the speed follows the stick
     MOVE = 11.0                           # units/s at full stick
-    RANGE_X, RANGE_Y = 13.0, 8.0
+    RANGE_X, RANGE_Y = 13.0, 4.5
 
     def __init__(self, course=None, lean_deg=4.0):
         self.course, self.lean = course or Course(), math.radians(lean_deg)

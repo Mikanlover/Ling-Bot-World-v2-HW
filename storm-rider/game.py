@@ -30,7 +30,7 @@ class Game:
         for i in range(N_RINGS):               # on the course, shifted sideways so the player has to move
             yaw, pitch, p = self.course.at((i + 1) * RING_EVERY)
             R = rotation(yaw, pitch)
-            p = p + R[:, 0] * self.rng.uniform(-9, 9) + R[:, 1] * self.rng.uniform(-5, 5)
+            p = p + R[:, 0] * self.rng.uniform(-9, 9) + R[:, 1] * self.rng.uniform(-3, 3)
             self.rings.append(dict(pos=p, R=R, state="ahead"))
 
     def shoot(self):

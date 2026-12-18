@@ -123,6 +123,10 @@ class PosePlanner:
             self.yaw += max(-self.MAX_STEP, min(self.MAX_STEP, ty - y0))
             self.pitch += max(-self.MAX_STEP, min(self.MAX_STEP, tp - p0))
             move = np.zeros(3) if self.pos is None else rotation(y0, p0).T @ (c.pos - self.pos)
+            # Keep the model's camera on the forward track: large lateral/vertical translations make it
+            # dive toward the water/forest (and our rotation warp ignores translation anyway).
+            if self.pos is not None:
+                move = np.array([move[0] * .15, move[1] * .15, move[2]], dtype=float)
             self.pos = c.pos
             out.append(((y0, p0), (self.yaw, self.pitch), move))
         return out
