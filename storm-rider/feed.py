@@ -178,16 +178,20 @@ class FakeFeed:
 
     @staticmethod
     def _load_plate():
-        path = os.path.join(ASSETS, "lake.jpg")
-        if not os.path.exists(path):
-            return None
-        try:
-            surfs = pygame.image.load(path)
-            w, h = surfs.get_size()
-            rgb = np.frombuffer(pygame.image.tobytes(surfs, "RGB"), np.uint8).reshape(h, w, 3).astype(np.uint8)
-            return np.pad(rgb, ((h, h), (w, w), (0, 0)), mode="reflect")
-        except Exception:
-            return None
+        for name in (os.path.join("seed", "image.jpg"), "lake.jpg"):
+            path = os.path.join(ASSETS, name)
+            if not os.path.exists(path):
+                continue
+            try:
+                surfs = pygame.image.load(path)
+                if surfs.get_size() != (1280, 720):
+                    surfs = pygame.transform.smoothscale(surfs, (1280, 720))
+                w, h = surfs.get_size()
+                rgb = np.frombuffer(pygame.image.tobytes(surfs, "RGB"), np.uint8).reshape(h, w, 3).astype(np.uint8)
+                return np.pad(rgb, ((h, h), (w, w), (0, 0)), mode="reflect")
+            except Exception:
+                continue
+        return None
 
     def start(self):
         self.thread.start()

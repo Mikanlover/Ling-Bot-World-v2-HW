@@ -1,10 +1,10 @@
 """Storm Rider on the real LingBot-World 2.0 engine (run on the RTX 5090 PC).
 
-    ../Ling-Bot-World-v2-HW/.venv/bin/python play_live.py --engine-root ../Ling-Bot-World-v2-HW
-    ../Ling-Bot-World-v2-HW/.venv/bin/python play_live.py --engine-root ../Ling-Bot-World-v2-HW --headless 130
+    .venv/bin/python storm-rider/play_live.py
+    .venv/bin/python storm-rider/play_live.py --headless 130 --loop
 
-Needs the engine's venv (torch + the model weights) plus moderngl in that venv:
-    ../Ling-Bot-World-v2-HW/.venv/bin/pip install moderngl
+Run from the repository root with the engine's venv (torch + the model weights); add moderngl once:
+    .venv/bin/pip install moderngl
 """
 import argparse
 import os
@@ -17,7 +17,7 @@ import numpy as np
 import pygame
 
 import camera
-from engine_feed import EngineFeed, build_live_source, resolve_paths
+from engine_feed import SEED_DIR, EngineFeed, build_live_source, resolve_inputs
 from feed import FrameBuffer
 from game import autopilot
 from main import App
@@ -38,7 +38,8 @@ def default_engine_root():
 
 def make_app(ctx, size, args):
     engine_root = os.path.abspath(args.engine_root)
-    _, action_path, _ = resolve_paths(engine_root, args.scene, args.image, args.action_path)
+    image, action_path, prompt, _ = resolve_inputs(engine_root, args.seed_dir, args.scene,
+                                                   args.image, args.action_path, args.prompt)
     k = camera.intrinsics_from_file(os.path.join(action_path, "intrinsics.npy"))
     camera.K_MODEL[:] = k                       # warp and 3D projection use the seed's intrinsics
     app = App(ctx, size, seed=args.seed, feed=False)
@@ -46,8 +47,8 @@ def make_app(ctx, size, args):
                              chunk_size=args.chunk_size, predict=not args.no_predict)
     app.feed = engine_feed
     src, prompt = build_live_source(
-        os.path.abspath(args.engine_root), engine_feed, scene=args.scene, image=args.image,
-        action_path=args.action_path, prompt=args.prompt, frame_num=args.frame_num,
+        engine_root, engine_feed, scene=args.scene, seed_dir=args.seed_dir, image=image,
+        action_path=action_path, prompt=prompt, frame_num=args.frame_num,
         chunk_size=args.chunk_size, seed=args.seed, ckpt_dir=args.ckpt_dir, assets_dir=args.assets_dir,
         decoder_gpu=args.decoder_gpu, loop=True, timing_tsv=args.timing_tsv)
     engine_feed.prompt = "calm"
@@ -161,7 +162,8 @@ def headless(args):
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("--engine-root", default=default_engine_root())
-    p.add_argument("--scene", default="lake")
+    p.add_argument("--scene", default="lake", help="engine example scene fallback when --seed-dir is absent")
+    p.add_argument("--seed-dir", default=SEED_DIR, help="project seed dir (image.jpg, prompt.txt, intrinsics.npy)")
     p.add_argument("--image", default=None)
     p.add_argument("--action-path", default=None)
     p.add_argument("--prompt", default=None)

@@ -169,8 +169,12 @@ STORM_SUFFIX = ("The weather has suddenly broken into a violent thunderstorm ove
                 "and dramatic cold light.")
 
 
+HERE = os.path.dirname(os.path.abspath(__file__))
+SEED_DIR = os.path.join(HERE, "assets", "seed")
+
+
 def resolve_paths(engine_root, scene="lake", image=None, action_path=None):
-    """Resolve the seed image path, action_path (intrinsics dir) and scene dir for a named scene."""
+    """Resolve the seed image path, action_path (intrinsics dir) and scene dir for a named example scene."""
     engine_root = os.path.abspath(engine_root)
     if engine_root not in sys.path:
         sys.path.insert(0, engine_root)
@@ -179,7 +183,24 @@ def resolve_paths(engine_root, scene="lake", image=None, action_path=None):
     return (image or os.path.join(scene_dir, "image.jpg"), action_path or scene_dir, scene_dir)
 
 
-def build_live_source(engine_root, engine_feed, scene="lake", image=None, action_path=None,
+def resolve_inputs(engine_root, seed_dir=None, scene="lake", image=None, action_path=None, prompt=None):
+    """Use our project seed directory when present, otherwise fall back to an engine example scene."""
+    if seed_dir and os.path.isdir(seed_dir):
+        image = image or os.path.join(seed_dir, "image.jpg")
+        action_path = action_path or seed_dir
+        if prompt is None:
+            p = os.path.join(seed_dir, "prompt.txt")
+            if os.path.isfile(p):
+                prompt = open(p).read().strip()
+        if os.path.isfile(os.path.join(action_path, "intrinsics.npy")):
+            return image, action_path, prompt, seed_dir
+    image, action_path, scene_dir = resolve_paths(engine_root, scene, image, action_path)
+    if prompt is None:
+        prompt = open(os.path.join(scene_dir, "prompt.txt")).read().strip()
+    return image, action_path, prompt, scene_dir
+
+
+def build_live_source(engine_root, engine_feed, scene="lake", seed_dir=None, image=None, action_path=None,
                       prompt=None, storm_prompt=None, frame_num=1201, chunk_size=LATENTS, seed=42,
                       ckpt_dir=None, assets_dir=None, decoder_gpu=None, loop=True,
                       timing_tsv=None):
@@ -196,8 +217,7 @@ def build_live_source(engine_root, engine_feed, scene="lake", image=None, action
     import lingbot.play.control as control_mod
     import lingbot.play.live as live
 
-    image, action_path, scene_dir = resolve_paths(engine_root, scene, image, action_path)
-    prompt = prompt or open(os.path.join(scene_dir, "prompt.txt")).read().strip()
+    image, action_path, prompt, _ = resolve_inputs(engine_root, seed_dir, scene, image, action_path, prompt)
     ckpt_dir = ckpt_dir or os.path.join(engine_root, "weights", "lingbot-world-v2-1.3b-causal-fast")
     assets_dir = assets_dir or os.path.join(engine_root, "weights", "lingbot-world-v2-14b-causal-fast")
     print(f"building engine pipeline from {engine_root} (first start compiles ~2.5 min)...", flush=True)
