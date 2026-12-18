@@ -164,41 +164,10 @@ class EngineFeed:
             self._thread.join(timeout=timeout)
 
 
-STORM_SUFFIX = ("Keep the exact same composition, horizon, distant mountain silhouettes and cloud sea; only the "
-                "weather changes into a violent thunderstorm: dark towering storm clouds overhead, heavy rain "
-                "shafts, lightning flashes illuminating the peaks, dim cold light. The same snowy mountain range "
-                "and endless cloud layer below stay unchanged; do not change the terrain or turn clouds into water.")
-
-
-HERE = os.path.dirname(os.path.abspath(__file__))
-SEED_DIR = os.path.join(HERE, "assets", "seed")
-
-
-def resolve_paths(engine_root, scene="lake", image=None, action_path=None):
-    """Resolve the seed image path, action_path (intrinsics dir) and scene dir for a named example scene."""
-    engine_root = os.path.abspath(engine_root)
-    if engine_root not in sys.path:
-        sys.path.insert(0, engine_root)
-    from lingbot.cli import SCENES
-    scene_dir = os.path.join(engine_root, SCENES[scene])
-    return (image or os.path.join(scene_dir, "image.jpg"), action_path or scene_dir, scene_dir)
-
-
-def resolve_inputs(engine_root, seed_dir=None, scene="lake", image=None, action_path=None, prompt=None):
-    """Use our project seed directory when present, otherwise fall back to an engine example scene."""
-    if seed_dir and os.path.isdir(seed_dir):
-        image = image or os.path.join(seed_dir, "image.jpg")
-        action_path = action_path or seed_dir
-        if prompt is None:
-            p = os.path.join(seed_dir, "prompt.txt")
-            if os.path.isfile(p):
-                prompt = open(p).read().strip()
-        if os.path.isfile(os.path.join(action_path, "intrinsics.npy")):
-            return image, action_path, prompt, seed_dir
-    image, action_path, scene_dir = resolve_paths(engine_root, scene, image, action_path)
-    if prompt is None:
-        prompt = open(os.path.join(scene_dir, "prompt.txt")).read().strip()
-    return image, action_path, prompt, scene_dir
+STORM_SUFFIX = ("Keep the exact same composition, horizon and landscape features; only the weather changes into a "
+                "violent thunderstorm: dark towering storm clouds overhead, heavy rain shafts, lightning flashes over "
+                "the mountains, dim cold light. The same terrain, mountains, forest and water stay in the same places; "
+                "do not move or replace the landscape.")
 
 
 def build_live_source(engine_root, engine_feed, scene="lake", seed_dir=None, image=None, action_path=None,
