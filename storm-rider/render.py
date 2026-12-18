@@ -224,7 +224,9 @@ class Renderer:
 
     def _load_layers(self):
         out = {}
-        for name in ("dragon_left", "dragon_right", "dragon_body"):
+        names = ("dragon_fg",) if os.path.exists(os.path.join(ASSETS, "dragon_fg.png")) else \
+                ("dragon_left", "dragon_right", "dragon_body")
+        for name in names:
             path = os.path.join(ASSETS, name + ".png")
             if not os.path.exists(path):
                 continue
@@ -369,11 +371,14 @@ class Renderer:
         shake = game.hurt * math.sin(t * 55.0) * 5.0
         bob = math.sin(t * 2.1) * 3.2 + math.sin(t * 4.3) * 1.1
         flap = math.sin(t * 2.0)
-        specs = [
-            ("dragon_left", (350, 700), (-4 * bx + shake, -16 * bx + 7 * by + bob * .5), 3.2 * bx + 1.6 * flap, 1.0 + .01 * flap),
-            ("dragon_right", (930, 700), (-4 * bx + shake, 16 * bx + 7 * by + bob * .5), 3.2 * bx - 1.6 * flap, 1.0 - .01 * flap),
-            ("dragon_body", (640, 710), (-3 * bx + shake, 8 * by + bob * .8), 1.4 * bx, 1.0 + .006 * by),
-        ]
+        if "dragon_fg" in self.layers:
+            specs = [("dragon_fg", (640, 710), (-6 * bx + shake, 10 * by + bob), 1.8 * bx, 1.0 + .008 * by)]
+        else:
+            specs = [
+                ("dragon_left", (350, 700), (-4 * bx + shake, -16 * bx + 7 * by + bob * .5), 3.2 * bx + 1.6 * flap, 1.0 + .01 * flap),
+                ("dragon_right", (930, 700), (-4 * bx + shake, 16 * bx + 7 * by + bob * .5), 3.2 * bx - 1.6 * flap, 1.0 - .01 * flap),
+                ("dragon_body", (640, 710), (-3 * bx + shake, 8 * by + bob * .8), 1.4 * bx, 1.0 + .006 * by),
+            ]
         fg = self.fg
         fg["size"].value = self.size
         for name, pivot, shift, rot, zoom in specs:
