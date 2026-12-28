@@ -114,12 +114,13 @@ class FlightCamera:
     def __init__(self, course=None, lean_deg=4.0):
         self.course, self.lean = course or Course(), math.radians(lean_deg)
         self.t = self.x = self.y = self.vx = self.vy = 0.0     # y is up here
+        self.pitch_offset = self.yaw_offset = 0.0              # scripted/cinematic look offsets
         self._place()
 
     def _place(self):
         yaw, pitch, p = self.course.at(self.t)
-        self.yaw = yaw + self.lean * self.vx / self.MOVE
-        self.pitch = pitch + .6 * self.lean * self.vy / self.MOVE
+        self.yaw = yaw + self.lean * self.vx / self.MOVE + self.yaw_offset
+        self.pitch = pitch + .6 * self.lean * self.vy / self.MOVE + self.pitch_offset
         rail = rotation(yaw, pitch)
         self.pos = p + rail[:, 0] * self.x - rail[:, 1] * self.y
 
@@ -131,9 +132,9 @@ class FlightCamera:
     def T(self):
         return se3(self.R, self.pos)
 
-    def step(self, dt, steer_x, steer_y):
+    def step(self, dt, steer_x, steer_y, advance=1.0):
         k = 1 - math.exp(-self.RESPONSE * dt)
-        self.t += dt
+        self.t += dt * advance
         self.vx += (steer_x * self.MOVE - self.vx) * k
         self.vy += (steer_y * self.MOVE - self.vy) * k
         x, y = self.x + self.vx * dt, self.y + self.vy * dt

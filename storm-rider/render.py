@@ -293,7 +293,8 @@ class Renderer:
         ctx.enable(moderngl.DEPTH_TEST | moderngl.BLEND)
         ctx.blend_func = moderngl.SRC_ALPHA, moderngl.ONE_MINUS_SRC_ALPHA
         self._world(game, time_s)
-        self._foreground(cam, game, time_s)
+        if not getattr(game, "cinematic", False):       # AI landing: no rider/dragon overlay
+            self._foreground(cam, game, time_s)
         ctx.disable(moderngl.DEPTH_TEST | moderngl.BLEND)
         ctx.copy_framebuffer(self.scene, self.msaa)
 
@@ -422,6 +423,18 @@ class Renderer:
             if shadow:
                 s.blit(font.render(msg, True, (0, 0, 0)), (x + 2, y + 2))
             s.blit(font.render(msg, True, col), (x, y))
+
+        if getattr(game, "cinematic", False):
+            bar = 54
+            cx, cy = w // 2, h // 2
+            pygame.draw.rect(s, (0, 0, 0, 255), (0, 0, w, bar))
+            pygame.draw.rect(s, (0, 0, 0, 255), (0, h - bar, w, bar))
+            cap = "AI LANDING SEQUENCE  —  sit back"
+            img = self.title.render(cap, True, (232, 240, 250))
+            txt(cap, cx - img.get_width() // 2, h - bar + (bar - img.get_height()) // 2,
+                self.title, (232, 240, 250), shadow=True)
+            self.hud.write(pygame.image.tobytes(s, "RGBA"))
+            return
 
         # top-left: health
         pygame.draw.rect(s, (10, 13, 20, 150), (18, 16, 356, 64), border_radius=10)

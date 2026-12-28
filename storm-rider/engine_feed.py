@@ -43,6 +43,7 @@ class EngineFeed:
         self.prompt_switch_available = False
         self._prompt_name = "calm"
         self._pending = deque()          # (prompt_name, steer, chunks), applied at the next chunk
+        self._sequence = deque()         # scripted prompt sequence, one stage per chunk
         self._camera_steer = None
         self._camera_chunks = 0
         self.chunk_ms = 0.0
@@ -71,12 +72,22 @@ class EngineFeed:
     def apply_input(self, event):
         """Queue one runtime input event (prompt and/or camera action); applied atomically per chunk."""
         prompt, steer, chunks = normalize_event(event)
+        sequence = None
+        if isinstance(event, dict) and event.get("prompt_sequence"):
+            sequence = [name for name in event["prompt_sequence"] if isinstance(name, str)]
+            if sequence:
+                prompt = None            # the prompt sequence drives the prompt instead
         if prompt is not None and not self.prompt_switch_available:
             prompt = None
-        if prompt is None and steer is None:
+        if sequence and not self.prompt_switch_available:
+            sequence = None
+        if prompt is None and steer is None and not sequence:
             return
         with self._lock:
-            self._pending.append((prompt, steer, chunks))
+            if sequence:
+                self._sequence.extend(sequence)
+            if prompt is not None or steer is not None:
+                self._pending.append((prompt, steer, chunks))
 
     submit_composite = apply_input
 
@@ -84,12 +95,16 @@ class EngineFeed:
         with self._lock:
             pending = list(self._pending)
             self._pending.clear()
+            next_sequence = self._sequence.popleft() if self._sequence else None
         for prompt, steer, chunks in pending:
             if prompt is not None and prompt in self.prompts:
                 self._prompt_name = prompt
                 self.prompt = prompt
             if steer is not None:
                 self._camera_steer, self._camera_chunks = steer, max(1, int(chunks))
+        if next_sequence is not None and self.prompt_switch_available and next_sequence in self.prompts:
+            self._prompt_name = next_sequence
+            self.prompt = next_sequence
 
     # --- called by the engine, on the generation thread, at each chunk start -------------
     def _prepare_chunk(self, chunk_id, n_latents):
@@ -198,6 +213,7 @@ class EngineFeed:
         self.prompt = "calm"
         with self._lock:
             self._pending.clear()
+            self._sequence.clear()
         self._camera_steer = None
         self._camera_chunks = 0
 
@@ -220,19 +236,30 @@ THUNDER_SUFFIX = ("Keep the exact same composition, horizon and landscape featur
                   "climbs higher into towering thunderclouds: a dense dark cloud ceiling overhead, cracks of thunder and "
                   "branching lightning, heavy rain slanting past the lens, cold blue-grey light. The same terrain, "
                   "mountains, forest and water stay in the same places; do not move or replace the landscape.")
-LANDING_SUFFIX = ("Keep the exact same landscape features; the storm clears as the camera descends smoothly to land in a "
-                  "quiet clearing beside the water: calm golden light returns, the clouds part, a gentle touchdown, and "
-                  "the journey comes to a peaceful end. The same terrain, mountains, forest and water stay in the same "
-                  "places; do not move or replace the landscape.")
+LANDING_SUFFIX = ("Keep the same alpine lake, mountains, forest and shoreline in the same places; now switch to a cinematic "
+                  "front-facing shot of a huge emerald-green dragon's horned face as it descends toward a small lakeside "
+                  "clearing to land: the dragon's face and folding leathery wings fill the foreground, the camera glides "
+                  "smoothly down while the ground rises toward it, storm clouds tear open into warm golden light. The "
+                  "landscape features stay in the same places; do not replace them.")
+LANDING_TOUCH_SUFFIX = ("Keep the same landscape features; a close front view of the emerald-green dragon's face as it "
+                        "flares its wings, reaches out its claws and touches down softly in the lakeside clearing: wet "
+                        "scales, a gentle splash and ripples, warm golden light, the dragon's horned face stays centered "
+                        "and looks toward the camera. The terrain, mountains, forest and water stay in the same places.")
+LANDED_SUFFIX = ("Keep the same landscape features; the emerald-green dragon has landed and rests on the shore, its "
+                 "horned face lowered toward the camera, wings folded, breathing calmly. The storm has cleared into "
+                 "peaceful warm light, the water is still, and the journey comes to a gentle end. The terrain, "
+                 "mountains, forest and water stay in the same places.")
 
 
 def prompt_library(base_prompt):
-    """Named runtime prompts: calm start, ring-triggered storm, ascending thunder, landing ending."""
+    """Named runtime prompts: calm, storm, ascending thunder, and the AI landing sequence stages."""
     return {
         "calm": base_prompt,
         "storm": base_prompt + " " + STORM_SUFFIX,
         "thunder": base_prompt + " " + THUNDER_SUFFIX,
         "landing": base_prompt + " " + LANDING_SUFFIX,
+        "landing_touch": base_prompt + " " + LANDING_TOUCH_SUFFIX,
+        "landed": base_prompt + " " + LANDED_SUFFIX,
     }
 
 

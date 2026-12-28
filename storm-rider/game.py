@@ -15,6 +15,9 @@ ASCEND_THUNDER_Y = 2.4                 # climb this far during the storm to call
 LANDING_T = (N_RINGS + 1) * RING_EVERY  # landing zone appears after the last ring (63 s)
 LANDING_DEPTH = 3.2                    # below the course rail (y is up; RANGE_Y is 4.5)
 LANDING_R, LANDING_Y, LANDING_GRACE = 10.0, -2.0, 5.0
+LANDING_SEQUENCE_S = 4.0               # AI-generated landing cutscene after entering the zone
+LANDING_PROMPTS = ("landing", "landing_touch", "landed")
+LANDING_PITCH = math.radians(-8.0)     # director looks down at the pad, then levels out
 
 
 def composite_event(prompt=None, steer=None, chunks=1):
@@ -40,6 +43,8 @@ class Game:
         self.passed = self.missed = self.kills = self.next_ring = 0
         self.storm, self.hurt, self.cooldown, self.flash = False, 0.0, 0.0, 0.0
         self.thunder = self.landing_active = self.landed = False
+        self.cinematic = False
+        self.cutscene_t = 0.0
         yaw, pitch, p = self.course.at(LANDING_T)
         rail = rotation(yaw, pitch)
         self.landing_zone = dict(pos=p + rail[:, 1] * LANDING_DEPTH, R=rail, radius=LANDING_R, t=LANDING_T)
@@ -53,7 +58,7 @@ class Game:
             self.rings.append(dict(pos=p, R=R, state="ahead"))
 
     def shoot(self):
-        if self.state == "play" and self.cooldown <= 0:
+        if self.state == "play" and not self.cinematic and self.cooldown <= 0:
             self.cooldown = 0.3
             d = self.cam.R[:, 2]
             best = math.cos(AIM_ASSIST)
@@ -74,11 +79,16 @@ class Game:
             return
         self.t += dt
         self.cooldown, self.hurt, self.flash = self.cooldown - dt, max(0, self.hurt - 1.5 * dt), max(0, self.flash - 4 * dt)
+        if self.cinematic:
+            self._cinematic_step(dt)
+            return
         before = self.cam.pos
         self.cam.step(dt, *steer)
         self._rings(before, self.cam.pos)
         self._ascend_thunder(steer)
         self._landing()
+        if self.cinematic:
+            return
         self._orbs(dt)
         self._fire(dt)
         for s in self.sparks:
@@ -133,10 +143,28 @@ class Game:
             return
         if self.cam.y <= LANDING_Y and float(np.linalg.norm(self.cam.pos - z["pos"])) <= z["radius"]:
             self.landing_active = False
-            self.landed = True
+            self.cinematic = True
+            self.cutscene_t = 0.0
             self.storm = False
+            self.orbs, self.fireballs, self.sparks = [], [], []
+            self.events.append({"kind": "cutscene", "input_types": ["prompt_sequence"],
+                                "prompt_sequence": list(LANDING_PROMPTS)})
+
+    def _cinematic_step(self, dt):
+        """AI-directed landing: player input is ignored while the director lands the dragon."""
+        self.cutscene_t += dt
+        cam = self.cam
+        u = min(1.0, self.cutscene_t / LANDING_SEQUENCE_S)
+        cam.pitch_offset = LANDING_PITCH * math.sin(math.pi * u)
+        auto_x = max(-1.0, min(1.0, -cam.x / 2.0))
+        auto_y = max(-1.0, min(1.0, (-LANDING_DEPTH - cam.y) / 2.0))
+        cam.step(dt, auto_x, auto_y, advance=0.0)      # hover at the pad: forward course motion stops
+        if self.cutscene_t >= LANDING_SEQUENCE_S:
+            cam.pitch_offset = 0.0
+            cam._place()
+            self.cinematic = False
+            self.landed = True
             self.state = "win"
-            self.events.append(composite_event("landing", steer=(0.0, -0.8), chunks=2))
 
     def _orbs(self, dt):
         if self.landing_active:

@@ -1,3 +1,4 @@
+import copy
 import math
 import os
 import sys
@@ -78,7 +79,8 @@ def test_game_can_be_won_and_lost():
     for seed in range(1, 6):
         g = run(autopilot, seed)
         assert g.state == "win" and "prompt:storm" in g.events, (seed, g.state, g.hp, g.passed)
-        assert g.landed and any(isinstance(e, dict) and e.get("prompt") == "landing" for e in g.events)
+        assert g.landed and any(isinstance(e, dict) and "landing" in e.get("prompt_sequence", [])
+                                for e in g.events)
     assert run(lambda g: ((1, 1), False), 1).state == "lose"
 
 
@@ -107,13 +109,22 @@ def test_landing_zone_ends_the_run_and_missing_it_loses():
             g.shoot()
         g.step(1 / 60, steer)
     assert g.landing_active and g.next_ring == len(g.rings) and g.passed >= 5
-    while g.state == "play" and g.t < LANDING_T + 10:
+    while g.state == "play" and not g.cinematic:
         steer, _ = autopilot(g)
         g.step(1 / 60, steer)
+    assert g.cinematic and not g.landed and not g.landing_active
+    # the player cannot steer or fire while the AI landing sequence runs
+    g.shoot()
+    assert not g.fireballs
+    a, b = copy.deepcopy(g), copy.deepcopy(g)
+    a.step(1 / 60, (1.0, 1.0))
+    b.step(1 / 60, (-1.0, -1.0))
+    assert np.allclose(a.cam.pos, b.cam.pos) and abs(a.cam.pitch - b.cam.pitch) < 1e-9
+    while g.state == "play" and g.t < LANDING_T + 10:
+        g.step(1 / 60, (1.0, 1.0))
     assert g.state == "win" and g.landed and not g.storm
-    ev = [e for e in g.events if isinstance(e, dict) and e.get("prompt") == "landing"]
-    assert len(ev) == 1 and ev[0]["input_types"] == ["prompt", "camera_actions"]
-    assert ev[0]["camera_actions"] == {"steer": [0.0, -0.8], "chunks": 2}
+    ev = [e for e in g.events if isinstance(e, dict) and e.get("prompt_sequence")]
+    assert len(ev) == 1 and ev[0]["prompt_sequence"] == ["landing", "landing_touch", "landed"]
 
     h = Game(1)
     while h.state == "play" and not h.landing_active:

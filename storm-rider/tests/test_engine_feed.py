@@ -169,3 +169,17 @@ def test_composite_provider_applies_prompt_and_camera_action_to_the_same_chunk()
     assert feed.composite_provider(4, 4)["prompt"] == feed.prompts["calm"]
     feed.restart()
     assert feed._camera_steer is None and not feed._pending and feed._prompt_name == "calm"
+
+
+def test_prompt_sequence_advances_one_stage_per_chunk():
+    feed = EngineFeed(FrameBuffer(), lambda: (camera(), (0.0, 0.0)))
+    feed.prompts = prompt_library("base")
+    feed.prompt_switch_available = True
+    feed.apply_input({"kind": "cutscene", "input_types": ["prompt_sequence"],
+                      "prompt_sequence": ["landing", "landing_touch", "landed"]})
+    got = [feed.composite_provider(i, 4)["prompt"] for i in range(3)]
+    assert got == [feed.prompts[name] for name in ("landing", "landing_touch", "landed")]
+    assert feed.composite_provider(3, 4)["prompt"] == feed.prompts["landed"]
+    assert feed.prompt == "landed"
+    feed.restart()
+    assert not feed._sequence and feed._prompt_name == "calm"

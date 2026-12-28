@@ -207,6 +207,7 @@ class FakeFeed:
         self.planner = PosePlanner(predict)
         self.storm = 0.0
         self.prompt = "calm"
+        self._sequence = collections.deque()
         self.chunk_ms = 0.0
         self.alive, self.session = True, 0
         self.plate = self._load_plate()
@@ -245,6 +246,9 @@ class FakeFeed:
 
     def apply_input(self, event):
         """Accept the same events as EngineFeed; the local feed only needs the prompt part."""
+        if isinstance(event, dict) and event.get("prompt_sequence"):
+            self._sequence.extend(p for p in event["prompt_sequence"] if isinstance(p, str))
+            return
         prompt, _, _ = normalize_event(event)
         if prompt:
             self.set_prompt(prompt)
@@ -253,6 +257,7 @@ class FakeFeed:
         """Start the world again from the first view. The chunk being made right now is thrown away."""
         self.session += 1
         self.storm = 0.0
+        self._sequence.clear()
         self.planner = PosePlanner(self.planner.predict)
         self.buffer.clear()
 
@@ -305,6 +310,8 @@ class FakeFeed:
     def _run(self):
         while self.alive:
             t0, session = time.monotonic(), self.session
+            if self._sequence:
+                self.set_prompt(self._sequence.popleft())
             plan = self.planner.plan(*self.sample_input(), self.buffer.lateness)
             chunk = []
             for latent in self.planner.frames(plan, t0):

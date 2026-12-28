@@ -5,6 +5,9 @@ A closed-loop dragon-riding game built around the LingBot-World 2.0 (1.3B) real-
 Ride a dragon along a winding course: fly through at least 5 of 8 rings, dodge or shoot the orbs.
 A storm breaks after ring 4, and climbing high during the storm calls down thunder. After the last
 ring a glowing landing zone appears beside the course: descend into it to land and end the run.
+Entering the zone starts a hands-off AI landing cutscene (the player loses control, the 2D rider
+overlay is hidden, and the world model generates a front view of the dragon's face through the
+staged prompts `landing` → `landing_touch` → `landed`).
 The AI model draws the far landscape; we draw the dragon, rings, enemies, light effects, rain,
 lightning and HUD at 60 FPS and composite them over the neural stream.
 
@@ -85,7 +88,10 @@ chunk boundary:
 - ascend above the storm cloud deck (`cam.y >= 2.4` while the storm is active) →
   `thunder` prompt + current camera action (one chunk)
 - after the last ring (need ≥ 5 passed) → a landing zone is marked; descend into it →
-  `landing` ending prompt + a two-chunk settling camera action, and the run ends as a win.
+  an AI-directed landing cutscene starts (4 s): player steering/firing is ignored, the camera
+  hovers at the pad and pitches down then levels out, the rider foreground is hidden, and the
+  pre-encoded `landing`, `landing_touch`, `landed` prompts are consumed one stage per chunk for
+  a front-facing dragon-face landing. The run ends as a win when the sequence finishes.
   Missing the zone ends the run as a loss.
 
 `EngineFeed.apply_input` accepts the realtime-server-like payload
