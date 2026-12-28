@@ -36,8 +36,15 @@ def rot_y(a):
     return np.array([[c, 0, s], [0, 1, 0], [-s, 0, c]])
 
 
-def rotation(yaw, pitch):
-    return rot_y(yaw) @ rot_x(pitch)      # yaw about the world's vertical axis, so the horizon never rolls
+def rot_z(a):
+    """Roll about the camera's forward axis. Positive banks right (right axis tilts down)."""
+    c, s = math.cos(a), math.sin(a)
+    return np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]])
+
+
+def rotation(yaw, pitch, roll=0.0):
+    """yaw about the world's vertical, then pitch, then roll about the forward axis."""
+    return rot_y(yaw) @ rot_x(pitch) @ rot_z(roll)
 
 
 def se3(R, t):
@@ -102,51 +109,63 @@ class Course:
         return mix(self.yaw), mix(self.pitch), mix(self.pos)
 
 
+ZERO_CTRL = (0.0, 0.0, 0.0, 0.0, 0.0)     # (throttle, strafe, roll, yaw_rate, pitch_rate)
+
+
 class FlightCamera:
-    """The rider: carried along the course, free to move sideways and up/down around it.
+    """A free-flying dragon: the rider owns all six degrees of freedom.
 
-    The stick sets a sideways speed through a first-order response, and the view leans a few degrees
-    into the movement. That lean is the only rotation the model cannot know in advance."""
-    RESPONSE = 4.0                        # 1/s, how fast the speed follows the stick
-    MOVE = 11.0                           # units/s at full stick
-    RANGE_X, RANGE_Y = 13.0, 4.5
+    ctrl = (throttle, strafe, roll, yaw_rate, pitch_rate):
+        throttle    -1..1    S slow .. W fast   (Cruise speed between MIN_SPEED and MAX_SPEED)
+        strafe      -1..1    A left .. D right  (side-slip, first-order response)
+        roll        -1..1    Q bank left .. E bank right (about the forward axis)
+        yaw_rate    rad/s    mouse X, positive turns right
+        pitch_rate  rad/s    mouse Y, positive looks up
+    The forward speed along the nose and the side-slip are the only translation; yaw/pitch/roll are
+    integrated directly from the mouse/keys. Rates are capped at the engine's 45 deg/s pose step, so
+    the model's pose planner can follow them."""
+    SPEED_RESPONSE = 1.5                  # 1/s, how fast the speed follows W/S
+    MIN_SPEED, CRUISE, MAX_SPEED = 5.0, 12.0, 24.0
+    STRAFE, RESPONSE = 9.0, 4.0           # units/s at full A/D, 1/s
+    MAX_ROLL, ROLL_RATE = math.radians(60), math.radians(45)
+    MAX_PITCH = math.radians(75)
+    MAX_YAW_RATE, MAX_PITCH_RATE = math.radians(45), math.radians(40)
 
-    def __init__(self, course=None, lean_deg=4.0):
-        self.course, self.lean = course or Course(), math.radians(lean_deg)
-        self.t = self.x = self.y = self.vx = self.vy = 0.0     # y is up here
-        self._place()
-
-    def _place(self):
-        yaw, pitch, p = self.course.at(self.t)
-        self.yaw = yaw + self.lean * self.vx / self.MOVE
-        self.pitch = pitch + .6 * self.lean * self.vy / self.MOVE
-        rail = rotation(yaw, pitch)
-        self.pos = p + rail[:, 0] * self.x - rail[:, 1] * self.y
+    def __init__(self, course=None):
+        self.course = course or Course()
+        yaw, pitch, p = self.course.at(0.0)
+        self.t = 0.0
+        self.yaw, self.pitch, self.roll = float(yaw), float(pitch), 0.0
+        self.pos = np.array(p, dtype=float)
+        self.speed, self.vx = self.CRUISE, 0.0
+        self.vel = np.zeros(3)
 
     @property
     def R(self):
-        return rotation(self.yaw, self.pitch)
+        return rotation(self.yaw, self.pitch, self.roll)
 
     @property
     def T(self):
         return se3(self.R, self.pos)
 
-    def step(self, dt, steer_x, steer_y):
-        k = 1 - math.exp(-self.RESPONSE * dt)
+    def step(self, dt, ctrl=ZERO_CTRL):
+        throttle, strafe, roll, yaw_rate, pitch_rate = (float(v) for v in ctrl)
         self.t += dt
-        self.vx += (steer_x * self.MOVE - self.vx) * k
-        self.vy += (steer_y * self.MOVE - self.vy) * k
-        x, y = self.x + self.vx * dt, self.y + self.vy * dt
-        self.x, self.y = max(-self.RANGE_X, min(self.RANGE_X, x)), max(-self.RANGE_Y, min(self.RANGE_Y, y))
-        if self.x != x:
-            self.vx = 0.0
-        if self.y != y:
-            self.vy = 0.0
-        self._place()
+        self.yaw += max(-self.MAX_YAW_RATE, min(self.MAX_YAW_RATE, yaw_rate)) * dt
+        self.pitch = max(-self.MAX_PITCH, min(self.MAX_PITCH, self.pitch + pitch_rate * dt))
+        self.roll = max(-self.MAX_ROLL, min(self.MAX_ROLL, self.roll + roll * self.ROLL_RATE * dt))
+        target = self.CRUISE + ((self.MAX_SPEED - self.CRUISE) if throttle > 0 else
+                                (self.CRUISE - self.MIN_SPEED)) * throttle
+        self.speed += (target - self.speed) * (1 - math.exp(-self.SPEED_RESPONSE * dt))
+        self.vx += (strafe * self.STRAFE - self.vx) * (1 - math.exp(-self.RESPONSE * dt))
+        R = self.R
+        self.vel = R[:, 2] * self.speed + R[:, 0] * self.vx      # forward along the nose + side-slip
+        self.pos = self.pos + self.vel * dt
 
-    def predicted(self, seconds, steer_x, steer_y, dt=0.05):
-        """Where the camera will be if the stick is held: the same physics run forward on a copy."""
+    def predicted(self, seconds, ctrl=ZERO_CTRL, dt=0.05):
+        """Where the dragon will be if the controls stay as they are: the same physics on a copy."""
         c = copy.copy(self)
+        c.pos = np.array(self.pos, dtype=float)
         for _ in range(int(round(seconds / dt))):
-            c.step(dt, steer_x, steer_y)
+            c.step(dt, ctrl)
         return c

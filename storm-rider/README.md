@@ -20,10 +20,12 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 .venv/bin/pip install pytest && .venv/bin/python -m pytest tests
 ```
 
-Controls: WASD or arrows move, Space fires, R restarts, F1 toggles telemetry, F2 toggles the
-latency-hiding warp, Esc quits.
+Controls: like riding a dragon. **W/S** speed up / slow down, **A/D** side-slip left / right,
+**Q/E** bank left / right, **mouse** looks (yaw / pitch, captured relative pointer).
+Space fires, R restarts, F1 toggles telemetry, F2 toggles the latency-hiding warp, Esc quits.
 
-`--demo` also accepts `--shots 5,15,30,45,57` and `--seconds 70`; a run lasts 56 s.
+`--demo` also accepts `--shots 5,15,30,45,57` and `--seconds 70`; a run lasts ~56 s at cruise speed
+(faster on full throttle, longer if you slow down).
 
 ## Run live on the RTX 5090
 
@@ -51,7 +53,7 @@ was drawn for. If a seed image other than 16:9 is used, the engine output size c
 
 | File | Contents |
 |---|---|
-| `camera.py` | SE(3) poses, pinhole and OpenGL projection, warp homography, course and flight physics |
+| `camera.py` | SE(3) poses, pinhole and OpenGL projection, warp homography, course and free-flight dragon physics |
 | `feed.py` | frame buffer, pose planner, local photographic fake feed |
 | `engine_feed.py` | bridge to the real engine: pose provider, plan→frame tag, consumer thread |
 | `game.py` | rules, no graphics |
@@ -74,21 +76,27 @@ for. The background shader warps the frame to the live camera with the pure-rota
 and a 1.3× zoom leaves a spare border. The dragon cutout moves immediately with the stick, masking
 the wait visually.
 
-Lag simulation (`lag_study.py`, 0.98 s chunk, 1.38 s input→AI frame delay):
+Lag simulation (`lag_study.py`, 0.98 s chunk, 1.38 s input→AI frame delay). The dragon now flies on
+all six degrees of freedom, so the table sweeps the mouse look rate (the planner dead-reckons the
+held controls over the latency; roll, throttle and side-slip are held at a constant rate in the
+planner too):
 
-| View lean when dodging | Predicting poses | Mean part of screen the AI frame misses |
+| Mouse look rate | Predicting poses | Mean part of screen the AI frame misses |
 |---|---|---|
-| 3 deg | no | 4.1 % |
-| 3 deg | yes | 0.0 % |
-| 6 deg | no | 5.5 % |
-| 6 deg | yes | 0.5 % |
+| 0 deg/s (throttle/slip/bank only) | yes | 5.2 % |
+| 10 deg/s | yes | 8.8 % |
+| 25 deg/s | yes | 18.3 % |
+| 40 deg/s | yes | 27.3 % |
 
-An earlier free-flight version (turning at 12 deg/s, same zoom, prediction on) missed 9.5 %.
+The numbers above are for a player who reverses direction every 0.4-2 s, which no predictor can
+follow. A steady hold is predicted almost exactly: yaw 30 deg/s, pitch 25 deg/s and roll 45 deg/s
+each leave 0.0 % of the screen uncovered (zoom 1.3, prediction on).
 
 ## Graphics / CG integration
 
-- **SE(3) camera kinematics**: OpenCV-convention camera-to-world poses, pinhole intrinsics,
-  per-latent framewise relative poses fed to the model; spring-damper lateral/vertical flight.
+- **SE(3) camera kinematics**: OpenCV-convention camera-to-world poses with full yaw/pitch/roll,
+  per-latent framewise relative poses fed to the model; six-DoF dragon flight (throttle along the
+  nose, side-slip, bank, mouse look) with first-order speed and slip response.
 - **Pose prediction + homography**: predicts the future view and warps each neural frame to the
   live camera, with a zoom border.
 - **Hybrid compositing**: photographic dragon cutout (three alpha layers extracted from the

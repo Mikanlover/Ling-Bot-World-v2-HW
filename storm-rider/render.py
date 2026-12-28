@@ -262,7 +262,7 @@ class Renderer:
         s["hot"].value = float(hot)
         self.sprite_va.render(moderngl.TRIANGLES, 6)
 
-    def draw(self, target, game, ai_frame, steer, time_s, stats, warp=True, show_debug=True):
+    def draw(self, target, game, ai_frame, time_s, stats, warp=True, show_debug=True):
         ctx, cam = self.ctx, game.cam
         if ai_frame is None:
             self.shown = None                  # restarting: keep the last picture, unwarped
@@ -367,23 +367,19 @@ class Renderer:
         ctx.disable(moderngl.DEPTH_TEST)
         ctx.enable(moderngl.BLEND)
         ctx.blend_func = moderngl.SRC_ALPHA, moderngl.ONE_MINUS_SRC_ALPHA
-        bx = max(-1.0, min(1.0, cam.vx / cam.MOVE))
-        by = max(-1.0, min(1.0, cam.vy / cam.MOVE))
+        bx = max(-1.0, min(1.0, cam.vx / cam.STRAFE))
+        by = max(-1.0, min(1.0, cam.pitch / math.radians(25.0)))    # looking up dips the dragon down
         shake = game.hurt * math.sin(t * 55.0) * 5.0
         bob = math.sin(t * 2.1) * 3.2 + math.sin(t * 4.3) * 1.1
         flap = math.sin(t * 2.0)
         if "dragon_fg" in self.layers:
-            # Bank into the automatic course turns too (not only player steering).
-            dt = .15
-            y0 = cam.course.at(cam.t + dt)[0]
-            y1 = cam.course.at(cam.t - dt)[0]
-            dyaw = (y0 - y1 + math.pi) % (2 * math.pi) - math.pi
-            path_bank = max(-1.0, min(1.0, (dyaw / (2 * dt)) / math.radians(10.0)))
-            bank = max(-1.0, min(1.0, bx + path_bank))
+            # The rider's bank is the dragon's bank; the cutout leans with it (the neural view rolls by
+            # the full camera roll through the homography warp).
+            bank = max(-1.0, min(1.0, cam.roll / cam.MAX_ROLL))
             # Keep the dragon in the lower half (clear view ahead), overscan sideways and anchor the
             # bottom so steering/bobbing can never expose the transparent layer edge.
             specs = [("dragon_fg", (640, 720), (-4 * bx + .4 * shake, 18 + 4 * by + .3 * bob),
-                      1.2 * bank, (1.12, .74))]
+                      12.0 * bank + 1.6 * bx, (1.12, .74))]
         else:
             specs = [
                 ("dragon_left", (350, 700), (-4 * bx + shake, -16 * bx + 7 * by + bob * .5), 3.2 * bx + 1.6 * flap, 1.0 + .01 * flap),
@@ -405,7 +401,7 @@ class Renderer:
             self.fg_va.render(moderngl.TRIANGLES, 3)
 
     def _hud(self, game, stats, show_debug):
-        from game import N_RINGS, RINGS_TO_WIN
+        from game import N_RINGS, RINGS_TO_WIN, TIME_LIMIT
         w, h = self.size
         s = pygame.Surface(self.size, pygame.SRCALPHA)
 
@@ -437,7 +433,7 @@ class Renderer:
                 pygame.draw.circle(s, (255, 245, 210), (cx, cy), 10, 1)
             else:
                 pygame.draw.circle(s, (185, 155, 100), (cx, cy), 6, 2)
-        txt(f"RINGS {game.passed}/{N_RINGS} (NEED {RINGS_TO_WIN})   KILLS {game.kills}   {game.t:5.1f}s",
+        txt(f"RINGS {game.passed}/{N_RINGS} (NEED {RINGS_TO_WIN})   KILLS {game.kills}   {game.t:5.1f}/{TIME_LIMIT:.0f}s",
             30, 126, self.font, (225, 232, 244))
 
         # crosshair
@@ -448,7 +444,7 @@ class Renderer:
             pygame.draw.line(s, (255, 240, 205, 170), (cx + dx * 18, cy + dy * 18), (cx + dx * 25, cy + dy * 25), 2)
 
         if game.t < 8 and game.state == "play":
-            hint = "WASD / arrows move  ·  SPACE fire  ·  F1 telemetry  ·  F2 warp  ·  R restart"
+            hint = "W/S speed  ·  A/D slip  ·  Q/E bank  ·  mouse look  ·  SPACE fire  ·  F1 telemetry  ·  F2 warp  ·  R restart"
             txt(hint, 22, h - 32, self.small, (232, 236, 242, 210), shadow=True)
 
         if game.state != "play":

@@ -42,16 +42,16 @@ class FakeSource:
 
 def camera():
     c = FlightCamera(Course(1))
-    c.step(1 / 60, 0.5, 0.2)
+    c.step(1 / 60, (0.5, 0.4, 0.3, 0.2, -0.1))
     return c
 
 
 def test_pose_provider_returns_valid_chunk_poses_and_frame_plans():
     b = FrameBuffer()
-    steer = [0.4, -0.3]
+    ctrl = [0.4, -0.3, 0.2, 0.15, -0.05]
 
     def sample_input():
-        return camera(), tuple(steer)
+        return camera(), tuple(ctrl)
 
     feed = EngineFeed(b, sample_input)
     p0 = feed.pose_provider(0, 4)
@@ -71,7 +71,7 @@ def test_pose_provider_returns_valid_chunk_poses_and_frame_plans():
 def test_consumer_tags_frames_with_the_planned_rotation_and_skips_warmup():
     b = FrameBuffer(prefill=1)
     src = FakeSource(chunks=3, ready_after=1, delay=0.01)
-    feed = EngineFeed(b, lambda: (camera(), (0.0, 0.0)))
+    feed = EngineFeed(b, lambda: (camera(), (0.0, 0.0, 0.0, 0.0, 0.0)))
     feed.attach(src)
     # emulate the engine: provider is called once per chunk before its frames are emitted
     orig_frames = src.frames
@@ -110,14 +110,14 @@ def _chunk_frames(c, src):
 def test_restart_clears_buffer_and_drops_old_rollout_frames():
     b = FrameBuffer(prefill=1)
     b.push(AIFrame(None, None, 0.0))
-    feed = EngineFeed(b, lambda: (camera(), (0.0, 0.0)))
+    feed = EngineFeed(b, lambda: (camera(), (0.0, 0.0, 0.0, 0.0, 0.0)))
     feed.restart()
     assert b.depth() == 0 and feed._reset and feed._wait_reset
 
 
 def test_provider_handles_chunk_id_reset_for_a_new_rollout():
     b = FrameBuffer()
-    feed = EngineFeed(b, lambda: (camera(), (0.0, 0.0)))
+    feed = EngineFeed(b, lambda: (camera(), (0.0, 0.0, 0.0, 0.0, 0.0)))
     feed.pose_provider(0, 4)
     feed.pose_provider(1, 4)
     yaw_before = feed.planner.yaw

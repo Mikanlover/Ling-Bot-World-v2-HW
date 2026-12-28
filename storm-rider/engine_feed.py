@@ -76,9 +76,9 @@ class EngineFeed:
                 self.planner = PosePlanner(self.planner.predict)
             self._seen_first = True
             self._reset = False
-        cam, steer = self.sample_input()
+        cam, ctrl = self.sample_input()
         t0 = time.monotonic()
-        plan = self.planner.plan(cam, steer, self.buffer.lateness)
+        plan = self.planner.plan(cam, ctrl, self.buffer.lateness)
         poses = self.planner.model_poses(plan)
         if chunk_id == 0:                       # first latent of a rollout is the seed anchor
             poses = poses.copy()

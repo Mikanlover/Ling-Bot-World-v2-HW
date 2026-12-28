@@ -24,6 +24,35 @@ def test_directions():
     assert rotation(.1, 0)[0, 2] > 0 and rotation(0, .1)[1, 2] < 0     # right is +x, up is -y
 
 
+def test_dragon_controls_full_six_dof():
+    c = FlightCamera()
+    # S lowers speed, W raises it, and the nose keeps carrying the dragon forward
+    p0 = c.pos.copy()
+    for _ in range(120):
+        c.step(1 / 60, (-1.0, 0.0, 0.0, 0.0, 0.0))
+    slow = c.speed
+    for _ in range(240):
+        c.step(1 / 60, (1.0, 0.0, 0.0, 0.0, 0.0))
+    assert slow < c.CRUISE < c.speed and np.linalg.norm(c.pos - p0) > 10
+    # A/D side-slips along the right axis without turning, Q/E banks, mouse turns yaw/pitch
+    c = FlightCamera()
+    c.step(1 / 60, (0.0, 1.0, 0.0, 0.0, 0.0))
+    assert c.vx > 0 and c.R[:, 2] @ np.array([0, 0, 1.0]) > .99
+    c = FlightCamera()
+    for _ in range(60):
+        c.step(1 / 60, (0.0, 0.0, 1.0, 0.0, 0.0))
+    assert 0 < c.roll <= c.MAX_ROLL and abs(np.linalg.det(c.R) - 1) < 1e-6
+    # banked forward axis is unchanged by roll
+    assert np.allclose(c.R[:, 2], rotation(0, 0)[:, 2])
+    c.step(1 / 60, (0.0, 0.0, 0.0, math.radians(30), 0.0))
+    assert c.yaw > 0 and c.R[0, 2] > 0          # positive yaw rate turns right (nose -> +x)
+    roll = c.roll
+    c.step(1 / 60, (0.0, 0.0, 0.0, math.radians(30), 0.0))
+    assert math.isclose(c.roll, roll)
+    c.step(1 / 60, (0.0, 0.0, 0.0, 0.0, math.radians(20)))
+    assert c.pitch > 0
+
+
 def test_warp_maps_a_far_point_between_views():
     Ra, Rb, d = rotation(.1, .05), rotation(.25, -.04), rotation(.2, 0)[:, 2]
     Kb = zoomed(K_MODEL, 1.3)
@@ -41,16 +70,17 @@ def test_gl_projection_agrees_with_pinhole():
 
 def test_relative_poses_chain_to_the_planned_view():
     c = FlightCamera()
+    ctrl = (0.5, 0.4, 0.6, math.radians(20), math.radians(-10))
     for _ in range(30):
-        c.step(1 / 60, 1, .5)
+        c.step(1 / 60, ctrl)
     p = PosePlanner()
     R = np.eye(3)
     for _ in range(3):
-        poses = p.model_poses(p.plan(c, (1, .5)))
+        poses = p.model_poses(p.plan(c, ctrl))
         assert poses.shape == (4, 4, 4) and np.linalg.norm(poses[:, :3, 3], axis=1).max() <= 1.001
         for T in poses:
             R = R @ T[:3, :3]
-    assert np.allclose(R, rotation(p.yaw, p.pitch), atol=1e-5)
+    assert np.allclose(R, rotation(p.yaw, p.pitch, p.roll), atol=1e-5)
 
 
 def test_buffer_paces_and_counts_underruns():
@@ -67,10 +97,10 @@ def test_buffer_paces_and_counts_underruns():
 def run(policy, seed):
     g = Game(seed)
     while g.state == "play" and g.t < 300:
-        steer, fire = policy(g)
+        ctrl, fire = policy(g)
         if fire:
             g.shoot()
-        g.step(1 / 60, steer)
+        g.step(1 / 60, ctrl)
     return g
 
 
@@ -78,7 +108,7 @@ def test_game_can_be_won_and_lost():
     for seed in range(1, 6):
         g = run(autopilot, seed)
         assert g.state == "win" and "prompt:storm" in g.events, (seed, g.state, g.hp, g.passed)
-    assert run(lambda g: ((1, 1), False), 1).state == "lose"
+    assert run(lambda g: ((1.0, 1.0, 0.0, 0.0, 0.0), False), 1).state == "lose"
 
 
 def test_buffer_slows_down_for_a_slow_source_and_delay_stays_bounded():
@@ -91,3 +121,15 @@ def test_buffer_slows_down_for_a_slow_source_and_delay_stays_bounded():
                 n += 1
             b.poll(t)
         assert b.underruns <= max_underruns and b.dropped == 0 and b.depth() < 12, (source_fps, b.underruns, b.depth())
+
+
+def test_mouse_look_ignores_the_recentre_warp():
+    from main import MouseLook
+    m = MouseLook((1280, 714))
+    m.active = True                     # no display in tests: take()'s warp fails harmlessly
+    warp = type("E", (), dict(pos=m.center, rel=(-400, 250)))()      # event produced by set_pos(center)
+    move = type("E", (), dict(pos=(700, 350), rel=(5, -2)))()
+    m.on_motion(warp)
+    m.on_motion(move)
+    assert m.take() == (5.0, -2.0)      # only the real motion counts
+    assert m.take() == (0.0, 0.0)

@@ -3,14 +3,15 @@ import math
 
 import numpy as np
 
-from camera import Course, FlightCamera, rotation
+from camera import ZERO_CTRL, Course, FlightCamera, rotation
 
 N_RINGS, RINGS_TO_WIN = 8, 5
-RING_R, RING_EVERY = 5.0, 7.0          # units, seconds of flight (one run = 56 s)
+RING_R, RING_EVERY = 5.0, 7.0          # units, course seconds between hoops
 ORB_R, FIRE_SPEED, ORB_SPEED = 1.6, 90.0, 14.0
 MISS_DAMAGE, HIT_DAMAGE = 10, 15
 AIM_ASSIST = math.radians(8)           # shots snap to an orb this close to the crosshair
 STORM_AFTER = 4                        # rings
+TIME_LIMIT = 120.0                     # seconds to get through the course before the storm wins
 
 
 class Game:
@@ -20,7 +21,7 @@ class Game:
 
     def reset(self):
         self.rng = np.random.default_rng(self.seed)
-        self.cam = FlightCamera(self.course)
+        self.cam, self.ctrl = FlightCamera(self.course), ZERO_CTRL
         self.hp, self.t, self.state = 100, 0.0, "play"
         self.passed = self.missed = self.kills = self.next_ring = 0
         self.storm, self.hurt, self.cooldown, self.flash = False, 0.0, 0.0, 0.0
@@ -50,13 +51,17 @@ class Game:
         if self.hp == 0:
             self.state = "lose"
 
-    def step(self, dt, steer=(0.0, 0.0)):
+    def step(self, dt, ctrl=ZERO_CTRL):
         if self.state != "play":
             return
         self.t += dt
         self.cooldown, self.hurt, self.flash = self.cooldown - dt, max(0, self.hurt - 1.5 * dt), max(0, self.flash - 4 * dt)
+        if self.t >= TIME_LIMIT:
+            self.state = "lose"
+            return
+        self.ctrl = ctrl
         before = self.cam.pos
-        self.cam.step(dt, *steer)
+        self.cam.step(dt, ctrl)
         self._rings(before, self.cam.pos)
         self._orbs(dt)
         self._fire(dt)
@@ -91,11 +96,10 @@ class Game:
     def _orbs(self, dt):
         if self.t >= self.next_orb:
             self.next_orb = self.t + (3.5 if self.storm else 5.0)
-            # fired at where the player would be without dodging: sidestep it or shoot it
+            # fired at where the player would be without dodging: sidestep/roll away or shoot it
             lead = 4.0
-            yaw, pitch, p = self.course.at(self.cam.t + lead)
-            R = rotation(yaw, pitch)
-            aim = p + R[:, 0] * self.cam.x - R[:, 1] * self.cam.y
+            R = rotation(self.cam.yaw, self.cam.pitch)
+            aim = self.cam.predicted(lead, self.ctrl).pos
             start = aim + R[:, 2] * ORB_SPEED * lead + R[:, 0] * self.rng.uniform(-14, 14) - R[:, 1] * self.rng.uniform(-3, 10)
             self.orbs.append(dict(pos=start, v=(aim - start) / lead))
         for o in self.orbs:
@@ -130,16 +134,21 @@ class Game:
 
 
 def autopilot(game):
-    """Moves to line up with the next ring, sidesteps orbs about to hit, shoots what it faces."""
+    """Flies the dragon through the hoops: nose to the next ring, bank, strafe orbs, shoot."""
     c = game.cam
     if game.next_ring >= N_RINGS:
-        return (0.0, 0.0), False
-    yaw, pitch, p = game.course.at((game.next_ring + 1) * RING_EVERY)
-    d = rotation(yaw, pitch).T @ (game.rings[game.next_ring]["pos"] - p)
-    gx, gy = d[0] - c.x, -d[1] - c.y
+        return ZERO_CTRL, False
+    R0 = rotation(c.yaw, c.pitch)                       # roll does not change the flight direction
+    q = R0.T @ (game.rings[game.next_ring]["pos"] - c.pos)
+    yaw_rate = max(-c.MAX_YAW_RATE, min(c.MAX_YAW_RATE, 2.5 * math.atan2(q[0], q[2])))
+    pitch_rate = max(-c.MAX_PITCH_RATE, min(c.MAX_PITCH_RATE,
+                                            2.5 * math.atan2(-q[1], math.hypot(q[0], q[2]))))
+    roll = max(-1.0, min(1.0, yaw_rate / c.MAX_YAW_RATE * 1.5))    # bank into the turn
+    throttle = max(0.2, min(1.0, (float(np.linalg.norm(q)) - 15.0) / 25.0))
     local = [c.R.T @ (o["pos"] - c.pos) for o in game.orbs]
-    fire = any(q[2] > 0 and math.atan2(math.hypot(q[0], q[1]), q[2]) < AIM_ASSIST for q in local)
-    for q in local:
-        if 0 < q[2] < 22 and math.hypot(q[0], q[1]) < 5:
-            gx = -4 if q[0] > 0 else 4
-    return (max(-1, min(1, gx / 2)), max(-1, min(1, gy / 2))), fire
+    fire = any(w[2] > 0 and math.atan2(math.hypot(w[0], w[1]), w[2]) < AIM_ASSIST for w in local)
+    strafe = 0.0
+    for w in local:                                     # orb about to hit: slip sideways out of its path
+        if 0 < w[2] < 22 and math.hypot(w[0], w[1]) < 5:
+            strafe = -1.0 if w[0] > 0 else 1.0
+    return (throttle, strafe, roll, yaw_rate, pitch_rate), fire

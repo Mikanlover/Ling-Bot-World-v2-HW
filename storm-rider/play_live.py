@@ -17,10 +17,11 @@ import numpy as np
 import pygame
 
 import camera
+from camera import ZERO_CTRL
 from engine_feed import SEED_DIR, EngineFeed, build_live_source, resolve_inputs
 from feed import FrameBuffer
 from game import autopilot
-from main import App
+from main import App, MouseLook, held_labels, read_controls
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -74,12 +75,16 @@ def play(args):
     app = make_app(ctx, size, args)
     app.feed.start()
     clock, debug, t0 = pygame.time.Clock(), True, time.monotonic()
+    look = MouseLook(size)
+    look.start()                                       # grabbed pointer steers yaw/pitch, no cursor
     running = True
     while running:
         dt = min(.05, clock.tick(60) / 1000)
         for e in pygame.event.get():
             if e.type == pygame.QUIT or e.type == pygame.KEYDOWN and e.key == pygame.K_ESCAPE:
                 running = False
+            elif e.type == pygame.MOUSEMOTION:
+                look.on_motion(e)
             elif e.type == pygame.KEYDOWN:
                 if e.key == pygame.K_r:
                     app.restart()
@@ -88,15 +93,15 @@ def play(args):
                 elif e.key == pygame.K_F2:
                     app.warp = not app.warp
         k = pygame.key.get_pressed()
-        x = (k[pygame.K_d] or k[pygame.K_RIGHT]) - (k[pygame.K_a] or k[pygame.K_LEFT])
-        y = (k[pygame.K_w] or k[pygame.K_UP]) - (k[pygame.K_s] or k[pygame.K_DOWN])
-        keys = " ".join(n for n, on in (("left", x < 0), ("right", x > 0), ("up", y > 0), ("down", y < 0), ("FIRE", k[pygame.K_SPACE])) if on)
+        mouse_dx, mouse_dy = look.take()
+        ctrl = read_controls(k, mouse_dx, mouse_dy, dt)
         if app.buffer.current is not None:
-            app.update(dt, (float(x), float(y)), k[pygame.K_SPACE])
+            app.update(dt, ctrl, k[pygame.K_SPACE])
         now = time.monotonic()
         app.fps = clock.get_fps()
-        app.renderer.draw(ctx.screen, app.game, app.buffer.poll(now), app.steer, now - t0, stats_lines(app, keys), app.warp, debug)
+        app.renderer.draw(ctx.screen, app.game, app.buffer.poll(now), now - t0, stats_lines(app, held_labels(k)), app.warp, debug)
         pygame.display.flip()
+    look.stop()
     app.feed.stop()
     pygame.quit()
 
@@ -133,11 +138,11 @@ def headless(args):
         now = time.monotonic()
         dt, last = min(.05, now - last), now
         if app.buffer.current is not None:          # a restarted world waits for its first frame
-            steer, fire = autopilot(app.game)
-            app.update(dt, steer, fire)
+            ctrl, fire = autopilot(app.game)
+            app.update(dt, ctrl, fire)
         else:
-            steer, fire = (0.0, 0.0), False
-        app.renderer.draw(target, app.game, app.buffer.poll(now), steer, now - t0, stats_lines(app, "auto"))
+            ctrl, fire = ZERO_CTRL, False
+        app.renderer.draw(target, app.game, app.buffer.poll(now), now - t0, stats_lines(app, "auto"))
         ctx.finish()
         draws.append((time.monotonic() - now) * 1000)
         app.fps = 1000 / max(16.7, np.mean(draws[-30:]))
