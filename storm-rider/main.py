@@ -30,7 +30,7 @@ class App:
 
     def update(self, dt, steer, fire):
         with self.lock:
-            if self.game.cinematic:          # AI landing cutscene: the player has no control
+            if self.game.cinematic or self.game.state != "play":   # AI landing / end card: no control
                 steer, fire = (0.0, 0.0), False
             self.steer = steer
             if fire:

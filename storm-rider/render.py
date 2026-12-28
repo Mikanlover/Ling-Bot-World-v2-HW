@@ -293,7 +293,7 @@ class Renderer:
         ctx.enable(moderngl.DEPTH_TEST | moderngl.BLEND)
         ctx.blend_func = moderngl.SRC_ALPHA, moderngl.ONE_MINUS_SRC_ALPHA
         self._world(game, time_s)
-        if not getattr(game, "cinematic", False):       # AI landing: no rider/dragon overlay
+        if not (getattr(game, "cinematic", False) or getattr(game, "landed", False)):
             self._foreground(cam, game, time_s)
         ctx.disable(moderngl.DEPTH_TEST | moderngl.BLEND)
         ctx.copy_framebuffer(self.scene, self.msaa)
@@ -322,18 +322,19 @@ class Renderer:
         # rings: thin banded hoops, alpha-blended so the colour stays gold over bright sky
         ctx.depth_mask = False
         ctx.blend_func = moderngl.SRC_ALPHA, moderngl.ONE_MINUS_SRC_ALPHA
-        for i, r in enumerate(game.rings):
-            if not -10 < (r["pos"] - cam.pos) @ cam.R[:, 2] < 420:
-                continue
-            if r["state"] == "passed":
-                col, glow, alpha = (.18, .95, .35), .8, .8
-            elif r["state"] == "missed":
-                col, glow, alpha = (.95, .12, .06), .7, .75
-            elif i == game.next_ring:
-                col, glow, alpha = (1.0, .62, .1), .95 + .12 * math.sin(t * 4), 1.0
-            else:
-                col, glow, alpha = (.62, .42, .16), .5, .65
-            self._draw("torus", scaled(r["R"], r["pos"], RING_R), col, glow=glow, fog=.0025, alpha=alpha, scales=-1.)
+        if not (getattr(game, "cinematic", False) or getattr(game, "landed", False)):
+            for i, r in enumerate(game.rings):
+                if not -10 < (r["pos"] - cam.pos) @ cam.R[:, 2] < 420:
+                    continue
+                if r["state"] == "passed":
+                    col, glow, alpha = (.18, .95, .35), .8, .8
+                elif r["state"] == "missed":
+                    col, glow, alpha = (.95, .12, .06), .7, .75
+                elif i == game.next_ring:
+                    col, glow, alpha = (1.0, .62, .1), .95 + .12 * math.sin(t * 4), 1.0
+                else:
+                    col, glow, alpha = (.62, .42, .16), .5, .65
+                self._draw("torus", scaled(r["R"], r["pos"], RING_R), col, glow=glow, fog=.0025, alpha=alpha, scales=-1.)
 
         if getattr(game, "landing_active", False):
             z = game.landing_zone
@@ -436,6 +437,23 @@ class Renderer:
             self.hud.write(pygame.image.tobytes(s, "RGBA"))
             return
 
+        if game.state != "play" and getattr(game, "landed", False):
+            # Landing end card: keep the AI-generated end scene clean (no flight HUD/overlays).
+            cx, cy = w // 2, h // 2
+            bar = 54
+            pygame.draw.rect(s, (0, 0, 0, 255), (0, 0, w, bar))
+            pygame.draw.rect(s, (0, 0, 0, 255), (0, h - bar, w, bar))
+            pygame.draw.rect(s, (0, 0, 0, 130), (0, cy - 108, w, 216))
+            msg, col = "YOU LANDED SAFELY", (160, 240, 255)
+            img = self.big.render(msg, True, col)
+            s.blit(self.big.render(msg, True, (0, 0, 0)), (cx - img.get_width() // 2 + 3, cy - 64 + 3))
+            s.blit(img, (cx - img.get_width() // 2, cy - 64))
+            restart = "Press R to restart"
+            rw = self.font.size(restart)[0]
+            txt(restart, cx - rw // 2, cy + 32, self.font, (235, 235, 235))
+            self.hud.write(pygame.image.tobytes(s, "RGBA"))
+            return
+
         # top-left: health
         pygame.draw.rect(s, (10, 13, 20, 150), (18, 16, 356, 64), border_radius=10)
         pygame.draw.rect(s, (255, 225, 160, 55), (18, 16, 356, 64), 1, border_radius=10)
@@ -480,14 +498,13 @@ class Renderer:
         if game.state != "play":
             pygame.draw.rect(s, (0, 0, 0, 165), (0, cy - 108, w, 216))
             win = game.state == "win"
-            if getattr(game, "landed", False):
-                msg, col = ("YOU LANDED SAFELY", (160, 240, 255))
-            else:
-                msg, col = ("YOU RODE THE STORM", (255, 218, 122)) if win else ("THE STORM TOOK YOU", (255, 120, 95))
+            msg, col = ("YOU RODE THE STORM", (255, 218, 122)) if win else ("THE STORM TOOK YOU", (255, 120, 95))
             img = self.big.render(msg, True, col)
             s.blit(self.big.render(msg, True, (0, 0, 0)), (cx - img.get_width() // 2 + 3, cy - 64 + 3))
             s.blit(img, (cx - img.get_width() // 2, cy - 64))
-            txt("press R to fly again", cx - 80, cy + 32, self.font, (235, 235, 235))
+            restart = "Press R to restart"
+            rw = self.font.size(restart)[0]
+            txt(restart, cx - rw // 2, cy + 32, self.font, (235, 235, 235))
 
         if show_debug:
             lh = 19
