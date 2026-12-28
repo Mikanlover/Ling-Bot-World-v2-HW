@@ -334,6 +334,15 @@ class Renderer:
                 col, glow, alpha = (.62, .42, .16), .5, .65
             self._draw("torus", scaled(r["R"], r["pos"], RING_R), col, glow=glow, fog=.0025, alpha=alpha, scales=-1.)
 
+        if getattr(game, "landing_active", False):
+            z = game.landing_zone
+            pulse = .82 + .18 * math.sin(t * 3.5)
+            pad_R = facing([0.0, -1.0, 0.0])
+            self._draw("torus", scaled(pad_R, z["pos"], z["radius"] * .62), (.28, .92, 1.0),
+                       glow=.9 * pulse, fog=.002, alpha=1.0)
+            self._draw("torus", scaled(pad_R, z["pos"], z["radius"] * .28), (.55, 1.0, .72),
+                       glow=.8, fog=.002, alpha=.9)
+
         # additive light sprites: orbs, fireballs, sparks
         ctx.blend_func = moderngl.ONE, moderngl.ONE
         for o in game.orbs:
@@ -450,11 +459,18 @@ class Renderer:
         if game.t < 8 and game.state == "play":
             hint = "WASD / arrows move  ·  SPACE fire  ·  F1 telemetry  ·  F2 warp  ·  R restart"
             txt(hint, 22, h - 32, self.small, (232, 236, 242, 210), shadow=True)
+        if game.landing_active and game.state == "play":
+            hint = "LAND IN THE GLOWING ZONE"
+            img = self.title.render(hint, True, (170, 245, 255))
+            txt(hint, cx - img.get_width() // 2, h - 70, self.title, (170, 245, 255), shadow=True)
 
         if game.state != "play":
             pygame.draw.rect(s, (0, 0, 0, 165), (0, cy - 108, w, 216))
             win = game.state == "win"
-            msg, col = ("YOU RODE THE STORM", (255, 218, 122)) if win else ("THE STORM TOOK YOU", (255, 120, 95))
+            if getattr(game, "landed", False):
+                msg, col = ("YOU LANDED SAFELY", (160, 240, 255))
+            else:
+                msg, col = ("YOU RODE THE STORM", (255, 218, 122)) if win else ("THE STORM TOOK YOU", (255, 120, 95))
             img = self.big.render(msg, True, col)
             s.blit(self.big.render(msg, True, (0, 0, 0)), (cx - img.get_width() // 2 + 3, cy - 64 + 3))
             s.blit(img, (cx - img.get_width() // 2, cy - 64))

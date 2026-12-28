@@ -11,6 +11,21 @@ ORB_R, FIRE_SPEED, ORB_SPEED = 1.6, 90.0, 14.0
 MISS_DAMAGE, HIT_DAMAGE = 10, 15
 AIM_ASSIST = math.radians(8)           # shots snap to an orb this close to the crosshair
 STORM_AFTER = 4                        # rings
+ASCEND_THUNDER_Y = 2.4                 # climb this far during the storm to call down thunder
+LANDING_T = (N_RINGS + 1) * RING_EVERY  # landing zone appears after the last ring (63 s)
+LANDING_DEPTH = 3.2                    # below the course rail (y is up; RANGE_Y is 4.5)
+LANDING_R, LANDING_Y, LANDING_GRACE = 10.0, -2.0, 5.0
+
+
+def composite_event(prompt=None, steer=None, chunks=1):
+    """One atomic runtime input: a named prompt and optional camera action for the next chunk."""
+    event = {"kind": "composite_input", "input_types": ["prompt"]}
+    if prompt is not None:
+        event["prompt"] = prompt
+    if steer is not None:
+        event["input_types"].append("camera_actions")
+        event["camera_actions"] = {"steer": [float(steer[0]), float(steer[1])], "chunks": int(chunks)}
+    return event
 
 
 class Game:
@@ -24,6 +39,10 @@ class Game:
         self.hp, self.t, self.state = 100, 0.0, "play"
         self.passed = self.missed = self.kills = self.next_ring = 0
         self.storm, self.hurt, self.cooldown, self.flash = False, 0.0, 0.0, 0.0
+        self.thunder = self.landing_active = self.landed = False
+        yaw, pitch, p = self.course.at(LANDING_T)
+        rail = rotation(yaw, pitch)
+        self.landing_zone = dict(pos=p + rail[:, 1] * LANDING_DEPTH, R=rail, radius=LANDING_R, t=LANDING_T)
         self.orbs, self.fireballs, self.sparks, self.events = [], [], [], ["prompt:calm"]
         self.next_orb = 4.0
         self.rings = []
@@ -58,6 +77,8 @@ class Game:
         before = self.cam.pos
         self.cam.step(dt, *steer)
         self._rings(before, self.cam.pos)
+        self._ascend_thunder(steer)
+        self._landing()
         self._orbs(dt)
         self._fire(dt)
         for s in self.sparks:
@@ -84,11 +105,42 @@ class Game:
         self.next_ring += 1
         if self.next_ring == STORM_AFTER:
             self.storm = True
-            self.events.append("prompt:storm")
+            if not self.thunder:
+                self.events.append("prompt:storm")
         if self.next_ring == N_RINGS and self.state == "play":
-            self.state = "win" if self.passed >= RINGS_TO_WIN else "lose"
+            if self.passed >= RINGS_TO_WIN:
+                self.landing_active = True
+                self.orbs = []
+            else:
+                self.state = "lose"
+
+    def _ascend_thunder(self, steer):
+        """Climbing high while the storm is running triggers the 'ascending thunder' composite input."""
+        if self.state != "play" or self.landing_active or self.thunder or not self.storm:
+            return
+        if self.cam.y >= ASCEND_THUNDER_Y:
+            self.thunder = True
+            self.events.append(composite_event("thunder", steer=steer, chunks=1))
+
+    def _landing(self):
+        """Land inside the marked zone to end the run (missing the zone loses the run)."""
+        if self.state != "play" or not self.landing_active:
+            return
+        z = self.landing_zone
+        if self.cam.t > z["t"] + LANDING_GRACE:
+            self.landing_active = False
+            self.state = "lose"
+            return
+        if self.cam.y <= LANDING_Y and float(np.linalg.norm(self.cam.pos - z["pos"])) <= z["radius"]:
+            self.landing_active = False
+            self.landed = True
+            self.storm = False
+            self.state = "win"
+            self.events.append(composite_event("landing", steer=(0.0, -0.8), chunks=2))
 
     def _orbs(self, dt):
+        if self.landing_active:
+            return
         if self.t >= self.next_orb:
             self.next_orb = self.t + (3.5 if self.storm else 5.0)
             # fired at where the player would be without dodging: sidestep it or shoot it
@@ -132,6 +184,9 @@ class Game:
 def autopilot(game):
     """Moves to line up with the next ring, sidesteps orbs about to hit, shoots what it faces."""
     c = game.cam
+    if game.landing_active:
+        gx, gy = -c.x, -LANDING_DEPTH - c.y
+        return (max(-1, min(1, gx / 2)), max(-1, min(1, gy / 2))), False
     if game.next_ring >= N_RINGS:
         return (0.0, 0.0), False
     yaw, pitch, p = game.course.at((game.next_ring + 1) * RING_EVERY)

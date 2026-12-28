@@ -3,8 +3,10 @@
 A closed-loop dragon-riding game built around the LingBot-World 2.0 (1.3B) real-time world model.
 
 Ride a dragon along a winding course: fly through at least 5 of 8 rings, dodge or shoot the orbs.
-A storm breaks after ring 4. The AI model draws the far landscape; we draw the dragon, rings,
-enemies, light effects, rain, lightning and HUD at 60 FPS and composite them over the neural stream.
+A storm breaks after ring 4, and climbing high during the storm calls down thunder. After the last
+ring a glowing landing zone appears beside the course: descend into it to land and end the run.
+The AI model draws the far landscape; we draw the dragon, rings, enemies, light effects, rain,
+lightning and HUD at 60 FPS and composite them over the neural stream.
 
 **Local mode** uses `FakeFeed`: a photographic lake plate with the engine's published timing and the
 same frame/pose contract, so the whole game runs on the laptop without a GPU.
@@ -52,16 +54,45 @@ was drawn for. If a seed image other than 16:9 is used, the engine output size c
 | File | Contents |
 |---|---|
 | `camera.py` | SE(3) poses, pinhole and OpenGL projection, warp homography, course and flight physics |
-| `feed.py` | frame buffer, pose planner, local photographic fake feed |
-| `engine_feed.py` | bridge to the real engine: pose provider, plan→frame tag, consumer thread |
+| `feed.py` | frame buffer, pose planner, event normalization, local photographic fake feed |
+| `engine_feed.py` | bridge to the real engine: pose/composite providers, prompt library, plan→frame tag, consumer thread |
 | `game.py` | rules, no graphics |
 | `render.py` | background warp, 3D rings/enemies, additive light sprites, photographic dragon layers, post shaders, HUD |
 | `play_live.py` | live window / headless launcher for the 5090 |
 | `main.py` | local window and `--demo` autopilot |
 | `lag_study.py` | simulated latency-hiding study (no GPU) |
 | `tools/make_assets.py` | rebuilds `assets/` from the engine's example images |
-| `patches/engine_prompt_switch.patch` | adds pre-encoded prompt switching to `lingbot_world.py` |
+| `patches/engine_prompt_switch.patch` | adds pre-encoded prompt switching + composite input hooks to `lingbot_world.py` |
 | `tests/` | camera, game, buffer, pose-provider and engine-bridge tests (CPU) |
+
+## Composite inputs (mid-session prompt + camera actions)
+
+The engine patch adds two runtime hooks to `LingBotWorldPipeline`:
+
+- `preencode_prompts` + `prompt_provider(chunk_id)`: prompts are T5-encoded once before the
+  rollout; changing the returned prompt swaps the cross-attention K/V cache at a chunk boundary
+  without restarting the world. A prompt that was encoded on disk in an earlier session can be
+  reloaded from the disk cache without loading T5 in the live loop.
+- `composite_input_provider(chunk_id, n_latents)`: one call per chunk returns optional `prompt`
+  and `poses` together, so a prompt change and a camera action land on the same chunk (the
+  local equivalent of the realtime server's `composite_input` event). `pose_provider` and
+  `prompt_provider` remain as fallbacks.
+
+Storm Rider emits composite events from `game.py` and routes them through the feed at the next
+chunk boundary:
+
+- ring 4 → `prompt:storm` (weather changes to a thunderstorm)
+- ascend above the storm cloud deck (`cam.y >= 2.4` while the storm is active) →
+  `thunder` prompt + current camera action (one chunk)
+- after the last ring (need ≥ 5 passed) → a landing zone is marked; descend into it →
+  `landing` ending prompt + a two-chunk settling camera action, and the run ends as a win.
+  Missing the zone ends the run as a loss.
+
+`EngineFeed.apply_input` accepts the realtime-server-like payload
+`{"input_types": ["prompt", "camera_actions"], "prompt": "thunder",
+  "camera_actions": {"steer": [x, y], "chunks": n}}` (plus the shorter `{"prompt": ..., "steer": ...}`
+form and plain `"prompt:name"` strings). Both inputs are queued together and applied atomically
+on the next chunk.
 
 ## Camera and latency hiding
 

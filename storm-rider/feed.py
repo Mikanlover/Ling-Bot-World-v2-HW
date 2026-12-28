@@ -32,6 +32,46 @@ class AIFrame:
     t_target: float = None             # when the planner expected it to be on screen
 
 
+def normalize_event(event):
+    """Normalize a game/runtime event into ``(prompt_name, steer, chunks)``.
+
+    Accepted forms (the composite form mirrors the realtime server's ``composite_input``):
+
+        "prompt:storm"
+        {"prompt": "thunder"}
+        {"input_types": ["prompt", "camera_actions"], "prompt": "landing",
+         "camera_actions": {"steer": [0.0, -0.7], "chunks": 2}}
+        {"prompt": "thunder", "steer": [0.0, 1.0], "chunks": 1}
+
+    ``steer`` is a one-chunk camera action override (x right, y up) shared with the prompt
+    as one atomic input for the next generated chunk. Missing parts come back as ``None``.
+    """
+    if isinstance(event, str):
+        prompt = event[7:].strip() if event.startswith("prompt:") else None
+        return prompt or None, None, 1
+    if not isinstance(event, dict):
+        return None, None, 1
+    prompt = event.get("prompt")
+    if isinstance(prompt, str) and prompt.startswith("prompt:"):
+        prompt = prompt[7:]
+    prompt = prompt or None
+    action = event.get("camera_actions")
+    if action is None and ("steer" in event or "camera_steer" in event):
+        action = {"steer": event.get("steer", event.get("camera_steer")), "chunks": event.get("chunks", 1)}
+    steer, chunks = None, 1
+    if isinstance(action, dict):
+        s = action.get("steer")
+        if s is None and "x" in action and "y" in action:
+            s = [action["x"], action["y"]]
+        if isinstance(s, (list, tuple)) and len(s) >= 2:
+            steer = (float(s[0]), float(s[1]))
+            chunks = max(1, int(action.get("chunks", 1)))
+    elif isinstance(action, (list, tuple)) and len(action) >= 2 and \
+            all(isinstance(v, (int, float)) for v in action[:2]):
+        steer = (float(action[0]), float(action[1]))
+    return prompt, steer, chunks
+
+
 class FrameBuffer:
     """Producer: model thread, in bursts. Consumer: 60 Hz render loop, taking frames at a steady 16 FPS.
 
@@ -203,6 +243,12 @@ class FakeFeed:
     def set_prompt(self, name):
         self.prompt = name
 
+    def apply_input(self, event):
+        """Accept the same events as EngineFeed; the local feed only needs the prompt part."""
+        prompt, _, _ = normalize_event(event)
+        if prompt:
+            self.set_prompt(prompt)
+
     def restart(self):
         """Start the world again from the first view. The chunk being made right now is thrown away."""
         self.session += 1
@@ -262,7 +308,8 @@ class FakeFeed:
             plan = self.planner.plan(*self.sample_input(), self.buffer.lateness)
             chunk = []
             for latent in self.planner.frames(plan, t0):
-                self.storm += (float(self.prompt == "storm") - self.storm) * .25
+                storm_target = float(self.prompt in ("storm", "thunder"))
+                self.storm += (storm_target - self.storm) * .25
                 chunk.append([AIFrame(self.paint(R), R, t0, t) for R, t in latent])
             for i, frames in enumerate(chunk):
                 due = t0 + DIT_S + DECODE_S * (i + 1) / LATENTS

@@ -7,8 +7,8 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from camera import H, W, Course, FlightCamera
-from engine_feed import EngineFeed
-from feed import AIFrame, FrameBuffer
+from engine_feed import EngineFeed, prompt_library
+from feed import AIFrame, FrameBuffer, normalize_event
 
 
 class FakeSource:
@@ -125,3 +125,47 @@ def test_provider_handles_chunk_id_reset_for_a_new_rollout():
     feed.pose_provider(0, 4)                 # next rollout restarts planning from the seed view
     assert feed.planner is not old and yaw_before != 0.0
     assert feed._next_gid == 3 and len(feed.plans) == 3
+
+
+def test_normalize_event_accepts_prompt_and_composite_forms():
+    assert normalize_event("prompt:storm") == ("storm", None, 1)
+    assert normalize_event({"prompt": "thunder"}) == ("thunder", None, 1)
+    event = {"kind": "composite_input", "input_types": ["prompt", "camera_actions"], "prompt": "landing",
+             "camera_actions": {"steer": [0.0, -0.8], "chunks": 2}}
+    assert normalize_event(event) == ("landing", (0.0, -0.8), 2)
+    assert normalize_event({"prompt": "thunder", "steer": [0.5, 1.0], "chunks": 1}) == ("thunder", (0.5, 1.0), 1)
+
+
+def test_composite_provider_applies_prompt_and_camera_action_to_the_same_chunk():
+    def make_feed():
+        feed = EngineFeed(FrameBuffer(), lambda: (camera(), (0.0, 0.0)))
+        feed.prompts = prompt_library("base")
+        feed.prompt_switch_available = True
+        return feed
+
+    feed = make_feed()
+    seen = []
+    plan = feed.planner.plan
+
+    def record_plan(cam, steer, lateness=0.0):
+        seen.append(tuple(steer))
+        return plan(cam, steer, lateness)
+
+    feed.planner.plan = record_plan
+    feed.apply_input({"kind": "composite_input", "input_types": ["prompt", "camera_actions"],
+                      "prompt": "thunder", "camera_actions": {"steer": [0.0, 1.0], "chunks": 2}})
+    out0 = feed.composite_provider(0, 4)
+    assert out0["input_types"] == ["prompt", "camera_poses"]
+    assert out0["prompt"] == feed.prompts["thunder"] and out0["poses"].shape == (4, 4, 4)
+    assert feed.prompt_provider(0) == feed.prompts["thunder"] and feed.prompt == "thunder"
+    out1 = feed.composite_provider(1, 4)
+    assert out1["poses"].shape == (4, 4, 4) and out1["prompt"] == feed.prompts["thunder"]
+    out2 = feed.composite_provider(2, 4)       # camera action expired, prompt persists
+    assert seen == [(0.0, 1.0), (0.0, 1.0), (0.0, 0.0)]
+    assert feed.composite_provider(3, 4)["prompt"] == feed.prompts["thunder"]
+    assert out2["poses"].shape == (4, 4, 4)
+    assert feed.prompt_provider(1) == feed.prompts["thunder"]
+    feed.set_prompt("calm")
+    assert feed.composite_provider(4, 4)["prompt"] == feed.prompts["calm"]
+    feed.restart()
+    assert feed._camera_steer is None and not feed._pending and feed._prompt_name == "calm"

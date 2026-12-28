@@ -7,7 +7,7 @@ import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from camera import *
 from feed import AIFrame, FrameBuffer, PosePlanner
-from game import Game, autopilot
+from game import ASCEND_THUNDER_Y, Game, LANDING_T, autopilot
 
 
 def project(K, X):
@@ -78,7 +78,52 @@ def test_game_can_be_won_and_lost():
     for seed in range(1, 6):
         g = run(autopilot, seed)
         assert g.state == "win" and "prompt:storm" in g.events, (seed, g.state, g.hp, g.passed)
+        assert g.landed and any(isinstance(e, dict) and e.get("prompt") == "landing" for e in g.events)
     assert run(lambda g: ((1, 1), False), 1).state == "lose"
+
+
+def test_ascending_thunder_emits_one_composite_input():
+    g = Game(1)
+    for _ in range(240):                   # climbing in calm weather does not trigger it
+        g.step(1 / 60, (0.0, 1.0))
+    assert g.cam.y > ASCEND_THUNDER_Y and not g.thunder
+    assert not any(isinstance(e, dict) and e.get("prompt") == "thunder" for e in g.events)
+    g.storm = True                         # ring-4 storm is running
+    for _ in range(60):
+        g.step(1 / 60, (0.0, 1.0))
+        if g.thunder:
+            break
+    assert g.thunder
+    events = [e for e in g.events if isinstance(e, dict) and e.get("prompt") == "thunder"]
+    assert len(events) == 1 and events[0]["input_types"] == ["prompt", "camera_actions"]
+    assert events[0]["camera_actions"] == {"steer": [0.0, 1.0], "chunks": 1}
+
+
+def test_landing_zone_ends_the_run_and_missing_it_loses():
+    g = Game(1)
+    while g.state == "play" and not g.landing_active:
+        steer, fire = autopilot(g)
+        if fire:
+            g.shoot()
+        g.step(1 / 60, steer)
+    assert g.landing_active and g.next_ring == len(g.rings) and g.passed >= 5
+    while g.state == "play" and g.t < LANDING_T + 10:
+        steer, _ = autopilot(g)
+        g.step(1 / 60, steer)
+    assert g.state == "win" and g.landed and not g.storm
+    ev = [e for e in g.events if isinstance(e, dict) and e.get("prompt") == "landing"]
+    assert len(ev) == 1 and ev[0]["input_types"] == ["prompt", "camera_actions"]
+    assert ev[0]["camera_actions"] == {"steer": [0.0, -0.8], "chunks": 2}
+
+    h = Game(1)
+    while h.state == "play" and not h.landing_active:
+        steer, _ = autopilot(h)
+        h.step(1 / 60, steer)
+    for _ in range(900):                   # stay high and fly past the zone
+        h.step(1 / 60, (0.0, 1.0))
+        if h.state != "play":
+            break
+    assert h.state == "lose" and not h.landed
 
 
 def test_buffer_slows_down_for_a_slow_source_and_delay_stays_bounded():

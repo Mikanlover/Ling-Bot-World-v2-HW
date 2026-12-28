@@ -36,7 +36,10 @@ class App:
             self.game.step(dt, steer)
             events, self.game.events = self.game.events, []
         for e in events:
-            if e.startswith("prompt:"):
+            apply = getattr(self.feed, "apply_input", None)
+            if apply is not None:
+                apply(e)
+            elif isinstance(e, str) and e.startswith("prompt:"):
                 self.feed.set_prompt(e[7:])
 
     def restart(self):

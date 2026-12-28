@@ -14,11 +14,12 @@ import os
 import sys
 import threading
 import time
+from collections import deque
 
 import numpy as np
 
 from camera import rotation
-from feed import AIFrame, LATENTS, PosePlanner
+from feed import AIFrame, LATENTS, PosePlanner, normalize_event
 
 
 class _Control:
@@ -41,6 +42,9 @@ class EngineFeed:
         self.prompts = {}
         self.prompt_switch_available = False
         self._prompt_name = "calm"
+        self._pending = deque()          # (prompt_name, steer, chunks), applied at the next chunk
+        self._camera_steer = None
+        self._camera_chunks = 0
         self.chunk_ms = 0.0
         self.alive = False
         self.plans = {}
@@ -63,8 +67,32 @@ class EngineFeed:
         self._control.chunk_offset = getattr(source, "_chunk_base", 0)
         return self
 
+    # --- game thread: queue composite inputs for the next chunk ---------------------------
+    def apply_input(self, event):
+        """Queue one runtime input event (prompt and/or camera action); applied atomically per chunk."""
+        prompt, steer, chunks = normalize_event(event)
+        if prompt is not None and not self.prompt_switch_available:
+            prompt = None
+        if prompt is None and steer is None:
+            return
+        with self._lock:
+            self._pending.append((prompt, steer, chunks))
+
+    submit_composite = apply_input
+
+    def _drain_inputs(self):
+        with self._lock:
+            pending = list(self._pending)
+            self._pending.clear()
+        for prompt, steer, chunks in pending:
+            if prompt is not None and prompt in self.prompts:
+                self._prompt_name = prompt
+                self.prompt = prompt
+            if steer is not None:
+                self._camera_steer, self._camera_chunks = steer, max(1, int(chunks))
+
     # --- called by the engine, on the generation thread, at each chunk start -------------
-    def pose_provider(self, chunk_id, n_latents):
+    def _prepare_chunk(self, chunk_id, n_latents):
         if self._reset and chunk_id > 0:
             self._reset = False
             self._wait_reset = True
@@ -76,7 +104,11 @@ class EngineFeed:
                 self.planner = PosePlanner(self.planner.predict)
             self._seen_first = True
             self._reset = False
+        self._drain_inputs()
         cam, steer = self.sample_input()
+        if self._camera_chunks > 0 and self._camera_steer is not None:
+            steer = self._camera_steer
+            self._camera_chunks -= 1
         t0 = time.monotonic()
         plan = self.planner.plan(cam, steer, self.buffer.lateness)
         poses = self.planner.model_poses(plan)
@@ -95,7 +127,21 @@ class EngineFeed:
             self.plans[gid] = (flat, t0, int(chunk_id))
             for k in [k for k in self.plans if k < gid - 6]:
                 del self.plans[k]
-        return np.ascontiguousarray(poses, dtype=np.float32)
+        prompt_text = self.prompts.get(self._prompt_name) if self.prompt_switch_available else None
+        return np.ascontiguousarray(poses, dtype=np.float32), prompt_text
+
+    def pose_provider(self, chunk_id, n_latents):
+        poses, _ = self._prepare_chunk(chunk_id, n_latents)
+        return poses
+
+    def composite_provider(self, chunk_id, n_latents):
+        """Pipeline hook: sample prompt and camera poses together so they apply to the same chunk."""
+        poses, prompt_text = self._prepare_chunk(chunk_id, n_latents)
+        out = {"kind": "composite_input", "input_types": ["camera_poses"], "poses": poses}
+        if prompt_text is not None:
+            out["input_types"].insert(0, "prompt")
+            out["prompt"] = prompt_text
+        return out
 
     # --- consumer thread: engine frames -> game buffer ------------------------------------
     def start(self):
@@ -135,14 +181,12 @@ class EngineFeed:
             self.alive = False
 
     def set_prompt(self, name):
-        if self.prompt_switch_available:
-            self._prompt_name = name
-            self.prompt = name
-        else:
-            self.prompt = "calm"                # the unpatched engine keeps one prompt per rollout
+        self.apply_input({"prompt": name})
 
     def prompt_provider(self, chunk_id):
-        """Called by the patched engine at each chunk start; returns the prompt text to use."""
+        """Called by a prompt-only patched engine at each chunk start."""
+        if not self.prompt_switch_available:
+            return None
         return self.prompts.get(self._prompt_name)
 
     def restart(self):
@@ -152,6 +196,10 @@ class EngineFeed:
         self._wait_reset = True
         self._prompt_name = "calm"
         self.prompt = "calm"
+        with self._lock:
+            self._pending.clear()
+        self._camera_steer = None
+        self._camera_chunks = 0
 
     def stop(self, timeout=10.0):
         self.alive = False
@@ -168,6 +216,24 @@ STORM_SUFFIX = ("Keep the exact same composition, horizon and landscape features
                 "violent thunderstorm: dark towering storm clouds overhead, heavy rain shafts, lightning flashes over "
                 "the mountains, dim cold light. The same terrain, mountains, forest and water stay in the same places; "
                 "do not move or replace the landscape.")
+THUNDER_SUFFIX = ("Keep the exact same composition, horizon and landscape features; the storm intensifies as the camera "
+                  "climbs higher into towering thunderclouds: a dense dark cloud ceiling overhead, cracks of thunder and "
+                  "branching lightning, heavy rain slanting past the lens, cold blue-grey light. The same terrain, "
+                  "mountains, forest and water stay in the same places; do not move or replace the landscape.")
+LANDING_SUFFIX = ("Keep the exact same landscape features; the storm clears as the camera descends smoothly to land in a "
+                  "quiet clearing beside the water: calm golden light returns, the clouds part, a gentle touchdown, and "
+                  "the journey comes to a peaceful end. The same terrain, mountains, forest and water stay in the same "
+                  "places; do not move or replace the landscape.")
+
+
+def prompt_library(base_prompt):
+    """Named runtime prompts: calm start, ring-triggered storm, ascending thunder, landing ending."""
+    return {
+        "calm": base_prompt,
+        "storm": base_prompt + " " + STORM_SUFFIX,
+        "thunder": base_prompt + " " + THUNDER_SUFFIX,
+        "landing": base_prompt + " " + LANDING_SUFFIX,
+    }
 
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -228,11 +294,15 @@ def build_live_source(engine_root, engine_feed, scene="lake", seed_dir=None, ima
         raise SystemExit(f"seed image must be 16:9 (got output {width}x{height}); camera.py assumes 832x464")
     pipe = live.build_pipe(ckpt_dir, assets_dir, preset="fast", decoder_device_id=decoder_gpu)
     if getattr(pipe, "SUPPORTS_PROMPT_PROVIDER", False):
-        storm_prompt = storm_prompt or (prompt + " " + STORM_SUFFIX)
-        engine_feed.prompts = {"calm": prompt, "storm": storm_prompt}
+        library = prompt_library(prompt)
+        if storm_prompt:
+            library["storm"] = storm_prompt
+        engine_feed.prompts = library
         engine_feed.prompt_switch_available = True
-        pipe.preencode_prompts = [storm_prompt]
+        pipe.preencode_prompts = [text for name, text in library.items() if name != "calm"]
         pipe.prompt_provider = engine_feed.prompt_provider
+        if getattr(pipe, "SUPPORTS_COMPOSITE_INPUT", False):
+            pipe.composite_input_provider = engine_feed.composite_provider
     orig = control_mod.make_pose_provider
     control_mod.make_pose_provider = lambda state, planner=None, walltime=None: engine_feed.pose_provider
     try:
