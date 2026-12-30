@@ -90,3 +90,26 @@ index 3bfbb64..6384c95 100644
                  kwargs = {
                      'context': [context[0]] * batch_size,
                      'seq_len': max_seq_len,
+diff --git a/lingbot/play/live.py b/lingbot/play/live.py
+index 997bdd3..7b6ccad 100644
+--- a/lingbot/play/live.py
++++ b/lingbot/play/live.py
+@@ -75,7 +75,8 @@ class LiveSource:
+     def __init__(self, pipe, img, action_path: str, prompt: str, frame_num: int = 361,
+                  chunk_size: int = 4, max_area: int = 480 * 832, shift: float = 5.0, seed: int = 42,
+                  pool_chunks: int = 4, max_chunks_queued: int = 2, timing_tsv: str | None = None,
+-                 width: int = 832, height: int = 464, loop: bool = False, control=None):
++                 width: int = 832, height: int = 464, loop: bool = False, control=None,
++                 timesteps_index=None):
+         """pipe: a LingBotWorldPipeline (see build_pipe) with the `frame_sink` hook.
+         img: PIL image. action_path: dir with poses.npy/intrinsics.npy."""
+         self.torch = torch
+@@ -88,6 +89,8 @@ class LiveSource:
+         self.frames_per_chunk = 4 * chunk_size           # chunk 0 has 4 * (chunk_size - 1) + 1
+         self.gen_kwargs = dict(chunk_size=chunk_size, max_area=max_area, frame_num=frame_num,
+                                shift=shift, seed=seed, offload_model=False)
++        if timesteps_index is not None:
++            self.gen_kwargs["timesteps_index"] = tuple(timesteps_index)
+         # queue unit = one sink call: one latent (4 frames) under LINGBOT_DECODE_FIRST, else a chunk,
+         # so size it in latents to keep `max_chunks_queued` chunks either way
+         decode_first = os.environ.get("LINGBOT_DECODE_FIRST") == "1"

@@ -42,16 +42,16 @@ class FakeSource:
 
 def camera():
     c = FlightCamera(Course(1))
-    c.step(1 / 60, 0.5, 0.2)
+    c.step(1 / 60, (0.5, 0.4, 0.3, 0.2, -0.1))
     return c
 
 
 def test_pose_provider_returns_valid_chunk_poses_and_frame_plans():
     b = FrameBuffer()
-    steer = [0.4, -0.3]
+    ctrl = [0.4, -0.3, 0.2, 0.15, -0.05]
 
     def sample_input():
-        return camera(), tuple(steer)
+        return camera(), tuple(ctrl)
 
     feed = EngineFeed(b, sample_input)
     p0 = feed.pose_provider(0, 4)
@@ -71,7 +71,7 @@ def test_pose_provider_returns_valid_chunk_poses_and_frame_plans():
 def test_consumer_tags_frames_with_the_planned_rotation_and_skips_warmup():
     b = FrameBuffer(prefill=1)
     src = FakeSource(chunks=3, ready_after=1, delay=0.01)
-    feed = EngineFeed(b, lambda: (camera(), (0.0, 0.0)))
+    feed = EngineFeed(b, lambda: (camera(), (0.0, 0.0, 0.0, 0.0, 0.0)))
     feed.attach(src)
     # emulate the engine: provider is called once per chunk before its frames are emitted
     orig_frames = src.frames
@@ -110,14 +110,14 @@ def _chunk_frames(c, src):
 def test_restart_clears_buffer_and_drops_old_rollout_frames():
     b = FrameBuffer(prefill=1)
     b.push(AIFrame(None, None, 0.0))
-    feed = EngineFeed(b, lambda: (camera(), (0.0, 0.0)))
+    feed = EngineFeed(b, lambda: (camera(), (0.0, 0.0, 0.0, 0.0, 0.0)))
     feed.restart()
     assert b.depth() == 0 and feed._reset and feed._wait_reset
 
 
 def test_provider_handles_chunk_id_reset_for_a_new_rollout():
     b = FrameBuffer()
-    feed = EngineFeed(b, lambda: (camera(), (0.0, 0.0)))
+    feed = EngineFeed(b, lambda: (camera(), (0.0, 0.0, 0.0, 0.0, 0.0)))
     feed.pose_provider(0, 4)
     feed.pose_provider(1, 4)
     yaw_before = feed.planner.yaw
@@ -131,14 +131,17 @@ def test_normalize_event_accepts_prompt_and_composite_forms():
     assert normalize_event("prompt:storm") == ("storm", None, 1)
     assert normalize_event({"prompt": "thunder"}) == ("thunder", None, 1)
     event = {"kind": "composite_input", "input_types": ["prompt", "camera_actions"], "prompt": "landing",
-             "camera_actions": {"steer": [0.0, -0.8], "chunks": 2}}
-    assert normalize_event(event) == ("landing", (0.0, -0.8), 2)
+             "camera_actions": {"steer": [0.0, -0.8, 0.0, 0.2, -0.1], "chunks": 2}}
+    assert normalize_event(event) == ("landing", (0.0, -0.8, 0.0, 0.2, -0.1), 2)
     assert normalize_event({"prompt": "thunder", "steer": [0.5, 1.0], "chunks": 1}) == ("thunder", (0.5, 1.0), 1)
 
 
 def test_composite_provider_applies_prompt_and_camera_action_to_the_same_chunk():
+    base_ctrl = (0.0, 0.0, 0.0, 0.0, 0.0)
+    action = (1.0, 0.0, 0.0, 0.0, -0.5)
+
     def make_feed():
-        feed = EngineFeed(FrameBuffer(), lambda: (camera(), (0.0, 0.0)))
+        feed = EngineFeed(FrameBuffer(), lambda: (camera(), base_ctrl))
         feed.prompts = prompt_library("base")
         feed.prompt_switch_available = True
         return feed
@@ -147,13 +150,13 @@ def test_composite_provider_applies_prompt_and_camera_action_to_the_same_chunk()
     seen = []
     plan = feed.planner.plan
 
-    def record_plan(cam, steer, lateness=0.0):
-        seen.append(tuple(steer))
-        return plan(cam, steer, lateness)
+    def record_plan(cam, ctrl, lateness=0.0):
+        seen.append(tuple(ctrl))
+        return plan(cam, ctrl, lateness)
 
     feed.planner.plan = record_plan
     feed.apply_input({"kind": "composite_input", "input_types": ["prompt", "camera_actions"],
-                      "prompt": "thunder", "camera_actions": {"steer": [0.0, 1.0], "chunks": 2}})
+                      "prompt": "thunder", "camera_actions": {"steer": list(action), "chunks": 2}})
     out0 = feed.composite_provider(0, 4)
     assert out0["input_types"] == ["prompt", "camera_poses"]
     assert out0["prompt"] == feed.prompts["thunder"] and out0["poses"].shape == (4, 4, 4)
@@ -161,7 +164,7 @@ def test_composite_provider_applies_prompt_and_camera_action_to_the_same_chunk()
     out1 = feed.composite_provider(1, 4)
     assert out1["poses"].shape == (4, 4, 4) and out1["prompt"] == feed.prompts["thunder"]
     out2 = feed.composite_provider(2, 4)       # camera action expired, prompt persists
-    assert seen == [(0.0, 1.0), (0.0, 1.0), (0.0, 0.0)]
+    assert seen == [action, action, base_ctrl]
     assert feed.composite_provider(3, 4)["prompt"] == feed.prompts["thunder"]
     assert out2["poses"].shape == (4, 4, 4)
     assert feed.prompt_provider(1) == feed.prompts["thunder"]
@@ -172,7 +175,7 @@ def test_composite_provider_applies_prompt_and_camera_action_to_the_same_chunk()
 
 
 def test_prompt_sequence_advances_one_stage_per_chunk():
-    feed = EngineFeed(FrameBuffer(), lambda: (camera(), (0.0, 0.0)))
+    feed = EngineFeed(FrameBuffer(), lambda: (camera(), (0.0, 0.0, 0.0, 0.0, 0.0)))
     feed.prompts = prompt_library("base")
     feed.prompt_switch_available = True
     feed.apply_input({"kind": "cutscene", "input_types": ["prompt_sequence"],
@@ -183,3 +186,23 @@ def test_prompt_sequence_advances_one_stage_per_chunk():
     assert feed.prompt == "landed"
     feed.restart()
     assert not feed._sequence and feed._prompt_name == "calm"
+
+
+def test_dragon_seed_and_ai_dragon_prompts():
+    from engine_feed import DRAGON_SEED_DIR, prompt_library
+    for name in ("image.jpg", "intrinsics.npy", "prompt.txt"):
+        assert os.path.isfile(os.path.join(DRAGON_SEED_DIR, name)), name
+    assert "dragon" in open(os.path.join(DRAGON_SEED_DIR, "prompt.txt")).read().lower()
+    plain = prompt_library("base")
+    dragon = prompt_library("base", ai_dragon=True)
+    assert "dragon" not in plain["storm"].lower()
+    assert "emerald-green dragon" in dragon["storm"] and "emerald-green dragon" in dragon["thunder"]
+    assert "dragon's horned face" in dragon["landing"]
+
+def test_output_size_scaling():
+    from engine_feed import output_size
+    assert output_size(1920, 1080) == (832, 464)
+    for scale in (0.75, 0.6, 0.5):
+        max_area = int(round(480 * 832 * scale * scale))
+        w, h = output_size(1920, 1080, max_area=max_area)
+        assert w % 8 == 0 and h % 8 == 0 and w * h < 832 * 464

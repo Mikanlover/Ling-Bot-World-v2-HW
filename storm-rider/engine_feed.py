@@ -14,11 +14,12 @@ import os
 import sys
 import threading
 import time
+import math
 from collections import deque
 
 import numpy as np
 
-from camera import rotation
+from camera import ZERO_CTRL, rotation
 from feed import AIFrame, LATENTS, PosePlanner, normalize_event
 
 
@@ -41,6 +42,7 @@ class EngineFeed:
         self.prompt = "calm"
         self.prompts = {}
         self.prompt_switch_available = False
+        self.ai_dragon = False           # live mode seeded with our dragon composite: no 2D overlay
         self._prompt_name = "calm"
         self._pending = deque()          # (prompt_name, steer, chunks), applied at the next chunk
         self._sequence = deque()         # scripted prompt sequence, one stage per chunk
@@ -101,7 +103,9 @@ class EngineFeed:
                 self._prompt_name = prompt
                 self.prompt = prompt
             if steer is not None:
-                self._camera_steer, self._camera_chunks = steer, max(1, int(chunks))
+                # accepted on the wire as a steer pair or a full 6-DoF ctrl; padded/truncated to ctrl
+                self._camera_steer = (tuple(steer) + ZERO_CTRL)[:len(ZERO_CTRL)]
+                self._camera_chunks = max(1, int(chunks))
         if next_sequence is not None and self.prompt_switch_available and next_sequence in self.prompts:
             self._prompt_name = next_sequence
             self.prompt = next_sequence
@@ -120,12 +124,12 @@ class EngineFeed:
             self._seen_first = True
             self._reset = False
         self._drain_inputs()
-        cam, steer = self.sample_input()
+        cam, ctrl = self.sample_input()
         if self._camera_chunks > 0 and self._camera_steer is not None:
-            steer = self._camera_steer
+            ctrl = self._camera_steer
             self._camera_chunks -= 1
         t0 = time.monotonic()
-        plan = self.planner.plan(cam, steer, self.buffer.lateness)
+        plan = self.planner.plan(cam, ctrl, self.buffer.lateness)
         poses = self.planner.model_poses(plan)
         if chunk_id == 0:                       # first latent of a rollout is the seed anchor
             poses = poses.copy()
@@ -168,6 +172,13 @@ class EngineFeed:
 
     def _run(self):
         try:
+            depth_worker, depth_chunk, depth_map = None, None, None
+            depth_off = os.environ.get("STORM_DEPTH", "1") == "0"
+            if self.ai_dragon and not depth_off:
+                # Load the depth model while the engine warms up/compiles, then estimate each
+                # chunk's depth on a background worker so no live frame ever waits for it.
+                from depth import AsyncDepth
+                depth_worker = AsyncDepth()
             for f in self.source.frames():
                 if not self.alive:
                     break
@@ -184,8 +195,19 @@ class EngineFeed:
                     if local_chunk != 0:
                         continue
                     self._wait_reset = False
+                # Depth-aware compositing in AI-dragon mode: one depth map per chunk, from the
+                # first frame of the chunk, reused for its 16 frames (the renderer warps both RGB
+                # and depth with the same homography, so it tracks camera motion).
+                if depth_worker is not None:
+                    if f.chunk != depth_chunk:
+                        depth_worker.submit(f.rgb, f.chunk)
+                        depth_chunk = f.chunk
+                    latest = depth_worker.latest()
+                    if latest is not None:
+                        depth_map = latest
                 R, t_target = flat[min(int(f.idx), len(flat) - 1)]
-                self.buffer.push(AIFrame(rgb=f.rgb, R=R, t_input=t0, t_target=t_target))
+                self.buffer.push(AIFrame(rgb=f.rgb, R=R, t_input=t0, t_target=t_target,
+                                         depth=depth_map if self.ai_dragon else None))
                 self.frames_seen += 1
                 rows = getattr(self.source, "timing_rows", None)
                 if rows:
@@ -251,12 +273,14 @@ LANDED_SUFFIX = ("Keep the same landscape features; the emerald-green dragon has
                  "mountains, forest and water stay in the same places.")
 
 
-def prompt_library(base_prompt):
+def prompt_library(base_prompt, ai_dragon=False):
     """Named runtime prompts: calm, storm, ascending thunder, and the AI landing sequence stages."""
+    keep_dragon = (" The same emerald-green dragon and its rider stay fixed at the center of the frame in the "
+                   "same place." if ai_dragon else "")
     return {
         "calm": base_prompt,
-        "storm": base_prompt + " " + STORM_SUFFIX,
-        "thunder": base_prompt + " " + THUNDER_SUFFIX,
+        "storm": base_prompt + " " + STORM_SUFFIX + keep_dragon,
+        "thunder": base_prompt + " " + THUNDER_SUFFIX + keep_dragon,
         "landing": base_prompt + " " + LANDING_SUFFIX,
         "landing_touch": base_prompt + " " + LANDING_TOUCH_SUFFIX,
         "landed": base_prompt + " " + LANDED_SUFFIX,
@@ -265,6 +289,15 @@ def prompt_library(base_prompt):
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SEED_DIR = os.path.join(HERE, "assets", "seed")
+DRAGON_SEED_DIR = os.path.join(HERE, "assets", "seed_dragon")
+
+
+def output_size(img_w, img_h, max_area=480 * 832, vae_stride=8, patch=2):
+    """Model output size for an input image and max_area (same formula as lingbot.play.live)."""
+    ar = img_h / img_w
+    lat_h = round(math.sqrt(max_area * ar) // vae_stride // patch * patch)
+    lat_w = round(math.sqrt(max_area / ar) // vae_stride // patch * patch)
+    return lat_w * vae_stride, lat_h * vae_stride
 
 
 def resolve_paths(engine_root, scene="lake", image=None, action_path=None):
@@ -297,7 +330,7 @@ def resolve_inputs(engine_root, seed_dir=None, scene="lake", image=None, action_
 def build_live_source(engine_root, engine_feed, scene="lake", seed_dir=None, image=None, action_path=None,
                       prompt=None, storm_prompt=None, frame_num=1201, chunk_size=LATENTS, seed=42,
                       ckpt_dir=None, assets_dir=None, decoder_gpu=None, loop=True,
-                      timing_tsv=None):
+                      timing_tsv=None, ai_dragon=None, max_area=480 * 832, timesteps_index=None):
     """Build the engine's real GPU pipeline + LiveSource with EngineFeed's pose provider.
 
     Call this on the 5090 PC, inside a process using the engine's `.venv`.
@@ -312,16 +345,18 @@ def build_live_source(engine_root, engine_feed, scene="lake", seed_dir=None, ima
     import lingbot.play.live as live
 
     image, action_path, prompt, _ = resolve_inputs(engine_root, seed_dir, scene, image, action_path, prompt)
+    if ai_dragon is None:
+        ai_dragon = bool(seed_dir) and os.path.abspath(seed_dir) == os.path.abspath(DRAGON_SEED_DIR)
+    engine_feed.ai_dragon = bool(ai_dragon)
     ckpt_dir = ckpt_dir or os.path.join(engine_root, "weights", "lingbot-world-v2-1.3b-causal-fast")
     assets_dir = assets_dir or os.path.join(engine_root, "weights", "lingbot-world-v2-14b-causal-fast")
     print(f"building engine pipeline from {engine_root} (first start compiles ~2.5 min)...", flush=True)
     img = Image.open(image).convert("RGB")
-    width, height = live.output_size(*img.size)
-    if (width, height) != (832, 464):
-        raise SystemExit(f"seed image must be 16:9 (got output {width}x{height}); camera.py assumes 832x464")
+    width, height = live.output_size(*img.size, max_area=max_area)
+    print(f"model output {width}x{height} (max_area={max_area}, timesteps={timesteps_index})", flush=True)
     pipe = live.build_pipe(ckpt_dir, assets_dir, preset="fast", decoder_device_id=decoder_gpu)
     if getattr(pipe, "SUPPORTS_PROMPT_PROVIDER", False):
-        library = prompt_library(prompt)
+        library = prompt_library(prompt, ai_dragon=engine_feed.ai_dragon)
         if storm_prompt:
             library["storm"] = storm_prompt
         engine_feed.prompts = library
@@ -335,7 +370,8 @@ def build_live_source(engine_root, engine_feed, scene="lake", seed_dir=None, ima
     try:
         src = live.LiveSource(pipe, img, action_path, prompt, frame_num=frame_num, chunk_size=chunk_size,
                               seed=seed, timing_tsv=timing_tsv, width=width, height=height,
-                              loop=loop, control=engine_feed.control)
+                              loop=loop, control=engine_feed.control, max_area=max_area,
+                              timesteps_index=timesteps_index)
     finally:
         control_mod.make_pose_provider = orig
     engine_feed.attach(src)

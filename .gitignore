@@ -224,7 +224,14 @@ __marimo__/
 
 .venv/
 .inductor_cache/
+# AI model weights and local model caches — never commit these; place them under weights/
 weights/
+models/
+hf_cache/
+.cache/huggingface/
+*.safetensors
+*.pth
+*.ckpt
 wheels/
 outputs/
 __pycache__/
@@ -237,3 +244,4 @@ bench/window/clips_*/
 # local working notes, not published
 docs/TODO.md
 experiments/split_cpu/NEXT_SESSION.md
+token

@@ -30,6 +30,7 @@ class AIFrame:
     R: np.ndarray                      # camera-to-world rotation it was generated for
     t_input: float                     # when the input behind it was sampled
     t_target: float = None             # when the planner expected it to be on screen
+    depth: object = None               # optional monocular inverse-depth map (1 near, 0 far)
 
 
 def normalize_event(event):
@@ -39,12 +40,14 @@ def normalize_event(event):
 
         "prompt:storm"
         {"prompt": "thunder"}
-        {"input_types": ["prompt", "camera_actions"], "prompt": "landing",
-         "camera_actions": {"steer": [0.0, -0.7], "chunks": 2}}
-        {"prompt": "thunder", "steer": [0.0, 1.0], "chunks": 1}
+        {"input_types": ["prompt", "camera_actions"], "prompt": "thunder",
+         "camera_actions": {"steer": [1.0, 0.0, 0.0, 0.0, 0.5], "chunks": 2}}
+        {"prompt": "thunder", "steer": [1.0, 0.0, 0.0, 0.0, 0.5], "chunks": 1}
 
-    ``steer`` is a one-chunk camera action override (x right, y up) shared with the prompt
-    as one atomic input for the next generated chunk. Missing parts come back as ``None``.
+    ``steer`` is a one-chunk camera action override shared with the prompt as one atomic input
+    for the next generated chunk: the 6-DoF control vector (throttle, strafe, roll, yaw_rate,
+    pitch_rate); a legacy 2-element pair is passed through as-is. Missing parts come back as
+    ``None``.
     """
     if isinstance(event, str):
         prompt = event[7:].strip() if event.startswith("prompt:") else None
@@ -63,12 +66,12 @@ def normalize_event(event):
         s = action.get("steer")
         if s is None and "x" in action and "y" in action:
             s = [action["x"], action["y"]]
-        if isinstance(s, (list, tuple)) and len(s) >= 2:
-            steer = (float(s[0]), float(s[1]))
+        if isinstance(s, (list, tuple)) and len(s) >= 2 and all(isinstance(v, (int, float)) for v in s):
+            steer = tuple(float(v) for v in s)
             chunks = max(1, int(action.get("chunks", 1)))
     elif isinstance(action, (list, tuple)) and len(action) >= 2 and \
-            all(isinstance(v, (int, float)) for v in action[:2]):
-        steer = (float(action[0]), float(action[1]))
+            all(isinstance(v, (int, float)) for v in action):
+        steer = tuple(float(v) for v in action)
     return prompt, steer, chunks
 
 
@@ -145,30 +148,31 @@ class PosePlanner:
 
     def __init__(self, predict=True):
         self.predict, self.lead = predict, DIT_S + 4 / FPS
-        self.yaw = self.pitch = 0.0
+        self.yaw = self.pitch = self.roll = 0.0
         self.pos = None
 
-    def plan(self, cam, steer, lateness=0.0):
+    def plan(self, cam, ctrl, lateness=0.0):
         self.lead = max(.3, min(2.5, self.lead + .3 * lateness))
         out = []
         for i in range(LATENTS):
             ahead = self.lead + (i + 1) * LATENT_S if self.predict else 0.0
-            c = cam.predicted(ahead, *steer)
+            c = cam.predicted(ahead, ctrl)
             if not self.predict:                      # spread the catch-up over the chunk
                 f = 1 / (LATENTS - i)
-                ty, tp = self.yaw + (c.yaw - self.yaw) * f, self.pitch + (c.pitch - self.pitch) * f
+                t = tuple(a + (b - a) * f for a, b in zip((self.yaw, self.pitch, self.roll),
+                                                         (c.yaw, c.pitch, c.roll)))
             else:
-                ty, tp = c.yaw, c.pitch
-            y0, p0 = self.yaw, self.pitch
-            self.yaw += max(-self.MAX_STEP, min(self.MAX_STEP, ty - y0))
-            self.pitch += max(-self.MAX_STEP, min(self.MAX_STEP, tp - p0))
-            move = np.zeros(3) if self.pos is None else rotation(y0, p0).T @ (c.pos - self.pos)
+                t = c.yaw, c.pitch, c.roll
+            start = (self.yaw, self.pitch, self.roll)
+            self.yaw, self.pitch, self.roll = (a + max(-self.MAX_STEP, min(self.MAX_STEP, b - a))
+                                               for a, b in zip(start, t))
+            move = np.zeros(3) if self.pos is None else rotation(*start).T @ (c.pos - self.pos)
             # Keep the model's camera on the forward track: large lateral/vertical translations make it
             # dive toward the water/forest (and our rotation warp ignores translation anyway).
             if self.pos is not None:
                 move = np.array([move[0] * .15, move[1] * .15, move[2]], dtype=float)
-            self.pos = c.pos
-            out.append(((y0, p0), (self.yaw, self.pitch), move))
+            self.pos = np.array(c.pos, dtype=float)
+            out.append((start, (self.yaw, self.pitch, self.roll), move))
         return out
 
     def frames(self, plan, t0):
@@ -178,8 +182,8 @@ class PosePlanner:
 
     @staticmethod
     def frame_rotations(segment):
-        (y0, p0), (y1, p1), _ = segment
-        return [rotation(y0 + (y1 - y0) * f, p0 + (p1 - p0) * f) for f in (0.25, 0.5, 0.75, 1.0)]
+        a, b, _ = segment
+        return [rotation(*(x + (y - x) * f for x, y in zip(a, b))) for f in (0.25, 0.5, 0.75, 1.0)]
 
     @staticmethod
     def model_poses(plan, scale=0.5 / (12.0 * LATENT_S)):
@@ -187,9 +191,9 @@ class PosePlanner:
 
         The model has no real units: 1.0 is its fastest motion, so cruising is mapped to 0.5."""
         out = []
-        for (y0, p0), (y1, p1), move in plan:
+        for a, b, move in plan:
             T = np.eye(4, dtype=np.float32)
-            T[:3, :3] = rotation(y0, p0).T @ rotation(y1, p1)
+            T[:3, :3] = rotation(*a).T @ rotation(*b)
             T[:3, 3] = move * scale / max(1.0, np.linalg.norm(move) * scale)
             out.append(T)
         return np.stack(out)
@@ -203,7 +207,7 @@ class FakeFeed:
     same pose/camera contract."""
 
     def __init__(self, buffer, sample_input, predict=True):
-        self.buffer, self.sample_input = buffer, sample_input      # sample_input() -> (camera, steer)
+        self.buffer, self.sample_input = buffer, sample_input      # sample_input() -> (camera, ctrl)
         self.planner = PosePlanner(predict)
         self.storm = 0.0
         self.prompt = "calm"

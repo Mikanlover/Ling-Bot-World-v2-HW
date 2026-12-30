@@ -24,15 +24,50 @@ out vec2 uv;
 void main() { uv = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2); gl_Position = vec4(uv * 2 - 1, 0, 1); }"""
 
 BACKGROUND_FS = """#version 330
-uniform sampler2D frame; uniform mat3 Hom; uniform vec2 size; uniform bool warp;
+uniform sampler2D frame, depth_map; uniform mat3 Hom; uniform vec2 size; uniform bool warp, bicubic, use_depth;
+uniform float z_fg, z_bg, p_near, p_far;
 in vec2 uv; out vec4 color;
+vec3 texel(sampler2D t, vec2 p) {
+    return textureLod(t, clamp((p + 0.5) / size, vec2(0), vec2(1)), 0.0).rgb;
+}
+vec3 cubic(vec2 uv) {                                   // Catmull-Rom 4x4: sharper than bilinear when warped
+    vec2 pc = uv * size - 0.5;
+    vec2 f = fract(pc), b = floor(pc);
+    vec2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f));
+    vec2 w1 = 1.0 + f * f * (-2.5 + 1.5 * f);
+    vec2 w2 = f * (0.5 + f * (2.0 - 1.5 * f));
+    vec2 w3 = f * f * (-0.5 + 0.5 * f);
+    vec3 r0 = texel(frame, b + vec2(-1., -1.)) * w0.x + texel(frame, b + vec2(0., -1.)) * w1.x
+            + texel(frame, b + vec2(1., -1.)) * w2.x + texel(frame, b + vec2(2., -1.)) * w3.x;
+    vec3 r1 = texel(frame, b + vec2(-1., 0.)) * w0.x + texel(frame, b + vec2(0., 0.)) * w1.x
+            + texel(frame, b + vec2(1., 0.)) * w2.x + texel(frame, b + vec2(2., 0.)) * w3.x;
+    vec3 r2 = texel(frame, b + vec2(-1., 1.)) * w0.x + texel(frame, b + vec2(0., 1.)) * w1.x
+            + texel(frame, b + vec2(1., 1.)) * w2.x + texel(frame, b + vec2(2., 1.)) * w3.x;
+    vec3 r3 = texel(frame, b + vec2(-1., 2.)) * w0.x + texel(frame, b + vec2(0., 2.)) * w1.x
+            + texel(frame, b + vec2(1., 2.)) * w2.x + texel(frame, b + vec2(2., 2.)) * w3.x;
+    return r0 * w0.y + r1 * w1.y + r2 * w2.y + r3 * w3.y;
+}
 void main() {
+    gl_FragDepth = 1.0;                                 // default: far plane (no occlusion)
     vec2 px = vec2(uv.x, 1 - uv.y) * size;              // pixel coordinates, y down as in the pinhole model
     vec3 q = warp ? Hom * vec3(px, 1) : vec3(px, 1);
     vec2 p = q.z > 0 ? q.xy / q.z / size : vec2(.5);
     vec2 inside = clamp(p, vec2(0), vec2(1));
     float miss = length(p - inside);                    // outside the AI frame: smear the edge, blurrier further out
-    color = vec4(textureLod(frame, inside, miss > 0 ? min(6, 1.5 + miss * 20) : 0.).rgb, 1);
+    if (miss > 0) color = vec4(textureLod(frame, inside, min(6, 1.5 + miss * 20)).rgb, 1);
+    else color = vec4(bicubic ? cubic(inside) : textureLod(frame, inside, 0.).rgb, 1);
+    if (use_depth) {
+        // Depth-aware compositing: foreground pixels (dragon / rider hands) write a near depth so
+        // rings and orbs behind them fail the depth test; everything else stays at the far plane.
+        float d = texture(depth_map, inside).r;         // 1 = near, 0 = far (monocular inverse depth)
+        float fg = smoothstep(.40, .60, d);
+        // Map in log-depth so moderate foreground confidence is already close enough to occlude
+        // distant rings (linear mix would leave most of the range near the far plane).
+        float z = miss > 0 ? 1e6 : z_bg * exp(-fg * log(z_bg / z_fg));
+        float ndc = (p_far + p_near) / (p_far - p_near)
+                  - (2.0 * p_far * p_near / (p_far - p_near)) / max(z, 1e-4);
+        gl_FragDepth = clamp(0.5 * (ndc + 1.0), 0.0, 1.0);
+    }
 }"""
 
 FG_FS = """#version 330
@@ -116,6 +151,10 @@ void main() {
     vec2 c = uv - .5;
     float ca = .003 * danger + .012 * hurt;                     // chromatic aberration
     vec3 col = vec3(texture(scene, uv + c * ca).r, texture(scene, uv).g, texture(scene, uv - c * ca).b);
+    vec2 px = 1.0 / size;
+    vec3 near = 0.25 * (texture(scene, uv + vec2(px.x, 0.)).rgb + texture(scene, uv - vec2(px.x, 0.)).rgb +
+                        texture(scene, uv + vec2(0., px.y)).rgb + texture(scene, uv - vec2(0., px.y)).rgb);
+    col = clamp(col + 0.35 * (col - near), 0.0, 1.0);           // mild unsharp mask for the 832x464 upscale
     float grey = dot(col, vec3(.3, .59, .11));
     col = mix(col, mix(vec3(grey), col, .6) * vec3(.62, .7, .86), storm * .6);
     vec2 p = uv * vec2(size.x / size.y, 1);
@@ -188,8 +227,9 @@ def layer_matrix(screen, tex, pivot, shift, rot_deg, zoom):
 
 
 class Renderer:
-    def __init__(self, ctx, size=(1280, 714)):
+    def __init__(self, ctx, size=(1280, 714), frame_size=(W, H)):
         self.ctx, self.size = ctx, size
+        self.frame_w, self.frame_h = frame_size
         prog = lambda vs, fs: ctx.program(vertex_shader=vs, fragment_shader=fs)
         self.bg, self.mesh, self.post = prog(QUAD_VS, BACKGROUND_FS), prog(MESH_VS, MESH_FS), prog(QUAD_VS, POST_FS)
         self.sprite, self.fg = prog(SPRITE_VS, SPRITE_FS), prog(QUAD_VS, FG_FS)
@@ -199,11 +239,19 @@ class Renderer:
         self.dyn_va = self._va(self.dyn)
         corners = np.array([[-1, -1], [1, -1], [1, 1], [-1, -1], [1, 1], [-1, 1]], "f4")
         self.sprite_va = ctx.vertex_array(self.sprite, [(ctx.buffer(corners.tobytes()), "2f", "corner")])
-        self.frame = ctx.texture((W, H), 3, alignment=1)
+        self.frame = ctx.texture((self.frame_w, self.frame_h), 3, alignment=1)
         self.frame.filter = (moderngl.LINEAR_MIPMAP_LINEAR, moderngl.LINEAR)
         self.frame.repeat_x = self.frame.repeat_y = False
-        self.frame.write(np.full((H, W, 3), 120, np.uint8).tobytes())
+        self.frame.write(np.full((self.frame_h, self.frame_w, 3), 120, np.uint8).tobytes())
         self.frame.build_mipmaps()
+        self.depth_tex = ctx.texture((self.frame_w, self.frame_h), 1,
+                                     np.zeros((self.frame_h, self.frame_w), "f4").tobytes(),
+                                     dtype="f4")
+        self.depth_tex.filter = (moderngl.LINEAR, moderngl.LINEAR)
+        self.depth_tex.repeat_x = self.depth_tex.repeat_y = False
+        self.have_depth = False
+        self.depth_enabled = os.environ.get("STORM_DEPTH", "1") != "0"
+        self.depth_z_fg, self.depth_z_bg = 1.0, 2000.0
         self.layers = self._load_layers()
         self.hud = ctx.texture(size, 4)
         self.msaa = ctx.framebuffer([ctx.renderbuffer(size, 4, samples=4)], ctx.depth_renderbuffer(size, samples=4))
@@ -211,7 +259,7 @@ class Renderer:
         self.scene_tex.repeat_x = self.scene_tex.repeat_y = False
         self.scene = ctx.framebuffer([self.scene_tex])
         self.K = zoomed(K_MODEL, ZOOM)
-        self.P = gl_projection(self.K)
+        self.P = gl_projection(self.K, w=self.frame_w, h=self.frame_h)
         self.shown, self.fade = None, 0.0
         pygame.font.init()
         mono, cinzel = os.path.join(ASSETS, "IBMPlexMono.ttf"), os.path.join(ASSETS, "Cinzel.ttf")
@@ -262,38 +310,76 @@ class Renderer:
         s["hot"].value = float(hot)
         self.sprite_va.render(moderngl.TRIANGLES, 6)
 
-    def draw(self, target, game, ai_frame, steer, time_s, stats, warp=True, show_debug=True):
+    def draw(self, target, game, ai_frame, time_s, stats, warp=True, show_debug=True):
         ctx, cam = self.ctx, game.cam
+        ai_dragon = getattr(game, "ai_dragon", False)
         if ai_frame is None:
             self.shown = None                  # restarting: keep the last picture, unwarped
-        elif ai_frame is not self.shown:
+        elif ai_frame is not self.shown and not getattr(game, "landed", False):
             self.shown = ai_frame
             self.frame.write(ai_frame.rgb.tobytes())
             self.frame.build_mipmaps()
+            depth = getattr(ai_frame, "depth", None)
+            if (ai_dragon and self.depth_enabled and depth is not None
+                    and depth.shape == (self.frame_h, self.frame_w)):
+                self.depth_tex.write(np.ascontiguousarray(depth, "f4").tobytes())
+                self.have_depth = True
         self.fade += (float(game.storm) - self.fade) * .02
         self.msaa.use()
         ctx.clear(0, 0, 0, 1)
         self.frame.use(0)
 
+        # AI-dragon mode: one un-zoomed AI frame (native intrinsics) warped only by the residual
+        # rotation between the predicted frame and the live mouse camera. When prediction matches
+        # the warp is identity (no resampling blur); when the mouse moves it turns immediately.
+        if ai_dragon:
+            K, P = K_MODEL, gl_projection(K_MODEL, w=self.frame_w, h=self.frame_h)
+            use_warp = bool(warp)
+            if use_warp:
+                V = se3_inverse(cam.T)
+            else:
+                R_view = self.shown.R if self.shown is not None else cam.R
+                V = se3_inverse(se3(R_view, cam.pos))
+        else:
+            K, P = self.K, self.P
+            use_warp = bool(warp)
+            V = se3_inverse(cam.T)
+
         # 1. background
-        ctx.disable(moderngl.DEPTH_TEST)
+        # Keep depth test on with LEQUAL during the background pass so a gl_FragDepth written by
+        # the depth-aware shader is actually stored in the depth buffer; world draws then test
+        # against it (rings/orbs behind the AI dragon are rejected).
+        ctx.enable(moderngl.DEPTH_TEST)
+        ctx.depth_func = "<="
+        ctx.disable(moderngl.BLEND)
+        ctx.depth_mask = True
         R_frame = self.shown.R if self.shown is not None else cam.R
-        self.bg["Hom"].write(warp_homography(R_frame, cam.R, K_MODEL, self.K).T.astype("f4").tobytes())
-        self.bg["size"], self.bg["warp"] = (W, H), warp
+        Hom = warp_homography(R_frame, cam.R, K_MODEL, K) if use_warp else np.eye(3)
+        self.bg["Hom"].write(Hom.T.astype("f4").tobytes())
+        self.bg["size"], self.bg["warp"] = (self.frame_w, self.frame_h), use_warp
+        self.bg["bicubic"] = bool(use_warp and ai_dragon)
+        use_depth = bool(ai_dragon and self.depth_enabled and self.have_depth
+                         and getattr(self.shown, "depth", None) is not None)
+        self.bg["use_depth"] = use_depth
+        if use_depth:
+            self.depth_tex.use(2)
+            self.bg["depth_map"].value = 2
+            self.bg["z_fg"], self.bg["z_bg"] = self.depth_z_fg, self.depth_z_bg
+            self.bg["p_near"], self.bg["p_far"] = 0.1, 2000.0
         self.bg_va.render(moderngl.TRIANGLES, 3)
 
         # 2. world and 3. foreground
-        V = se3_inverse(cam.T)
         self.mesh["V"].write(V.T.astype("f4").tobytes())
-        self.mesh["P"].write(self.P.T.astype("f4").tobytes())
+        self.mesh["P"].write(P.T.astype("f4").tobytes())
         self.mesh["time"].value = time_s
         self.sprite["V"].write(V.T.astype("f4").tobytes())
-        self.sprite["P"].write(self.P.T.astype("f4").tobytes())
+        self.sprite["P"].write(P.T.astype("f4").tobytes())
         self.sprite["time"].value = time_s
         ctx.enable(moderngl.DEPTH_TEST | moderngl.BLEND)
         ctx.blend_func = moderngl.SRC_ALPHA, moderngl.ONE_MINUS_SRC_ALPHA
         self._world(game, time_s)
-        if not (getattr(game, "cinematic", False) or getattr(game, "landed", False)):
+        if not (getattr(game, "cinematic", False) or getattr(game, "landed", False)
+                or getattr(game, "ai_dragon", False)):
             self._foreground(cam, game, time_s)
         ctx.disable(moderngl.DEPTH_TEST | moderngl.BLEND)
         ctx.copy_framebuffer(self.scene, self.msaa)
@@ -378,23 +464,19 @@ class Renderer:
         ctx.disable(moderngl.DEPTH_TEST)
         ctx.enable(moderngl.BLEND)
         ctx.blend_func = moderngl.SRC_ALPHA, moderngl.ONE_MINUS_SRC_ALPHA
-        bx = max(-1.0, min(1.0, cam.vx / cam.MOVE))
-        by = max(-1.0, min(1.0, cam.vy / cam.MOVE))
+        bx = max(-1.0, min(1.0, cam.vx / cam.STRAFE))
+        by = max(-1.0, min(1.0, cam.pitch / math.radians(25.0)))    # looking up dips the dragon down
         shake = game.hurt * math.sin(t * 55.0) * 5.0
         bob = math.sin(t * 2.1) * 3.2 + math.sin(t * 4.3) * 1.1
         flap = math.sin(t * 2.0)
         if "dragon_fg" in self.layers:
-            # Bank into the automatic course turns too (not only player steering).
-            dt = .15
-            y0 = cam.course.at(cam.t + dt)[0]
-            y1 = cam.course.at(cam.t - dt)[0]
-            dyaw = (y0 - y1 + math.pi) % (2 * math.pi) - math.pi
-            path_bank = max(-1.0, min(1.0, (dyaw / (2 * dt)) / math.radians(10.0)))
-            bank = max(-1.0, min(1.0, bx + path_bank))
+            # The rider's bank is the dragon's bank; the cutout leans with it (the neural view rolls by
+            # the full camera roll through the homography warp).
+            bank = max(-1.0, min(1.0, cam.roll / cam.MAX_ROLL))
             # Keep the dragon in the lower half (clear view ahead), overscan sideways and anchor the
             # bottom so steering/bobbing can never expose the transparent layer edge.
             specs = [("dragon_fg", (640, 720), (-4 * bx + .4 * shake, 18 + 4 * by + .3 * bob),
-                      1.2 * bank, (1.12, .74))]
+                      12.0 * bank + 1.6 * bx, (1.12, .74))]
         else:
             specs = [
                 ("dragon_left", (350, 700), (-4 * bx + shake, -16 * bx + 7 * by + bob * .5), 3.2 * bx + 1.6 * flap, 1.0 + .01 * flap),
@@ -416,7 +498,7 @@ class Renderer:
             self.fg_va.render(moderngl.TRIANGLES, 3)
 
     def _hud(self, game, stats, show_debug):
-        from game import N_RINGS, RINGS_TO_WIN
+        from game import N_RINGS, RINGS_TO_WIN, TIME_LIMIT
         w, h = self.size
         s = pygame.Surface(self.size, pygame.SRCALPHA)
 
@@ -477,7 +559,7 @@ class Renderer:
                 pygame.draw.circle(s, (255, 245, 210), (cx, cy), 10, 1)
             else:
                 pygame.draw.circle(s, (185, 155, 100), (cx, cy), 6, 2)
-        txt(f"RINGS {game.passed}/{N_RINGS} (NEED {RINGS_TO_WIN})   KILLS {game.kills}   {game.t:5.1f}s",
+        txt(f"RINGS {game.passed}/{N_RINGS} (NEED {RINGS_TO_WIN})   KILLS {game.kills}   {game.t:5.1f}/{TIME_LIMIT:.0f}s",
             30, 126, self.font, (225, 232, 244))
 
         # crosshair
@@ -488,10 +570,12 @@ class Renderer:
             pygame.draw.line(s, (255, 240, 205, 170), (cx + dx * 18, cy + dy * 18), (cx + dx * 25, cy + dy * 25), 2)
 
         if game.t < 8 and game.state == "play":
-            hint = "WASD / arrows move  ·  SPACE fire  ·  F1 telemetry  ·  F2 warp  ·  R restart"
+            hint = ("W/S speed  ·  SHIFT sprint  ·  A/D slip  ·  Q/E bank  ·  mouse look  ·  SPACE fire  ·  "
+                    "F1 telemetry  ·  F2 warp  ·  R restart")
             txt(hint, 22, h - 32, self.small, (232, 236, 242, 210), shadow=True)
         if game.landing_active and game.state == "play":
-            hint = "LAND IN THE GLOWING ZONE"
+            dist = float(np.linalg.norm(game.cam.pos - game.landing_zone["pos"]))
+            hint = f"LAND IN THE GLOWING ZONE  ({dist:.0f} m)"
             img = self.title.render(hint, True, (170, 245, 255))
             txt(hint, cx - img.get_width() // 2, h - 70, self.title, (170, 245, 255), shadow=True)
 
