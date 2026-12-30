@@ -2,6 +2,8 @@
 
 **CSC4140 Computer Graphics — Final Project (AI Option)**
 
+**Authors:** Wang SiYuan, NOUVEAU Remi, Li Jiachen
+
 Storm Rider is a closed-loop dragon-riding game built on the
 **LingBot-World 2.0 (1.3B causal-fast)** real-time world model. The model generates the live
 landscape and dragon stream; the game draws 3D rings, orbs, projectiles, weather effects,

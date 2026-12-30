@@ -1,5 +1,7 @@
 # Storm Rider
 
+**Authors:** Wang SiYuan, NOUVEAU Remi, Li Jiachen
+
 A closed-loop dragon-riding game built around the LingBot-World 2.0 (1.3B) real-time world model.
 
 Ride a dragon along a winding course: fly through at least 7 of 12 rings (1.2× larger hoops), dodge or shoot the orbs.
