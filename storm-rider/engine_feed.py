@@ -321,6 +321,10 @@ def build_live_source(engine_root, engine_feed, scene="lake", seed_dir=None, ima
     if ai_dragon is None:
         ai_dragon = bool(seed_dir) and os.path.abspath(seed_dir) == os.path.abspath(DRAGON_SEED_DIR)
     engine_feed.ai_dragon = bool(ai_dragon)
+    if engine_feed.ai_dragon:
+        # No warp in AI-dragon mode: don't extrapolate the instantaneous mouse rate over the model
+        # latency (it made the generated dragon swing/overshoot); ramp poses to the live camera instead.
+        engine_feed.planner.predict = False
     ckpt_dir = ckpt_dir or os.path.join(engine_root, "weights", "lingbot-world-v2-1.3b-causal-fast")
     assets_dir = assets_dir or os.path.join(engine_root, "weights", "lingbot-world-v2-14b-causal-fast")
     print(f"building engine pipeline from {engine_root} (first start compiles ~2.5 min)...", flush=True)

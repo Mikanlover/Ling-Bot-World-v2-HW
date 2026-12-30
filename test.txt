@@ -1,9 +1,0 @@
-'python ./storm-rider/play_live.py 
-pygame 2.6.1 (SDL 2.28.4, Python 3.12.16)
-Hello from the pygame community. https://www.pygame.org/contribute.html
-X Error of failed request:  BadValue (integer parameter out of range for operation)
-  Major opcode of failed request:  149 (GLX)
-  Minor opcode of failed request:  3 (X_GLXCreateContext)
-  Value in failed request:  0x0
-  Serial number of failed request:  109
-  Current serial number in output stream:  110'
