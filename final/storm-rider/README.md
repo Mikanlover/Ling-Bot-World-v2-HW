@@ -40,6 +40,23 @@ Space fires, R restarts, F1 toggles telemetry, F2 toggles the latency-hiding war
 `--demo` also accepts `--shots 5,15,30,45,57` and `--seconds 70`; a run lasts ~56 s at cruise speed
 (faster on full throttle, longer if you slow down).
 
+## Model weights layout (not committed)
+
+AI weights are ignored by Git (`weights/`, `*.safetensors`, `*.pth`, `*.ckpt`, model caches) and
+must be placed in the repository under `weights/`:
+
+```text
+weights/
+├── lingbot-world-v2-1.3b-causal-fast/     # 1.3B causal-fast DiT
+└── lingbot-world-v2-14b-causal-fast/      # shared T5 encoder, Wan VAE, config, tokenizer
+```
+
+Download them with `HF_TOKEN=hf_... ./setup.sh` from the repository root, or copy an existing
+`weights/` folder there. For `storm-rider/play_live.py` you can also keep them elsewhere and
+pass `--ckpt-dir` / `--assets-dir`. The optional depth model
+(`depth-anything/Depth-Anything-V2-Small-hf`) downloads into the Hugging Face cache by default;
+override with `STORM_DEPTH_MODEL=/path/to/local/model` (or disable with `STORM_DEPTH=0`).
+
 ## Run live on the RTX 5090
 
 Use the engine's `.venv` (it already has torch, pygame and the model dependencies); add ModernGL

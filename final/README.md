@@ -39,8 +39,52 @@ For deeper implementation details see `storm-rider/README.md` and the technical 
   public Hugging Face model `depth-anything/Depth-Anything-V2-Small-hf` (auto-downloaded once;
   already present in the engine virtual environment). Disable with `STORM_DEPTH=0`.
 
-Weights are **not** included in this folder. Use an existing `weights/` directory or download
-them with `setup.sh` and `HF_TOKEN` (see below).
+## Where to put the AI models (ignored by Git)
+
+Model weights are large and are **ignored by Git** (`weights/`, `models/`, `*.safetensors`,
+`*.pth`, `*.ckpt` and HF caches are in `.gitignore`). Never commit them or a Hugging Face token.
+
+The engine expects this layout (default paths relative to the `final/` folder):
+
+```text
+final/weights/
+├── lingbot-world-v2-1.3b-causal-fast/     # 1.3B DiT: model-*.safetensors, index, assets/
+└── lingbot-world-v2-14b-causal-fast/      # shared assets: Wan2.1_VAE.pth,
+                                           # models_t5_umt5-xxl-enc-bf16.pth, config.json,
+                                           # google/umt5-xxl/{tokenizer*, spiece.model, ...}
+```
+
+Three ways to provide them:
+
+1. **Reuse the parent repo weights (this machine)** — no copy needed; pass the flags shown in
+   the live section below:
+   `--ckpt-dir ../weights/lingbot-world-v2-1.3b-causal-fast`
+   `--assets-dir ../weights/lingbot-world-v2-14b-causal-fast`.
+2. **Copy or move weights into `final/weights/`** — then the default paths work and you can
+   omit `--ckpt-dir` / `--assets-dir`:
+   ```bash
+   mkdir -p weights
+   cp -a ../weights/lingbot-world-v2-1.3b-causal-fast weights/
+   cp -a ../weights/lingbot-world-v2-14b-causal-fast weights/
+   ```
+3. **Download fresh with `setup.sh`** from inside `final/` (requires network and a HF token
+   with access to the gated `robbyant` weights; the token is read from the environment and is
+   never stored in the repo):
+   ```bash
+   HF_TOKEN=hf_your_token ./setup.sh
+   # or: export HF_TOKEN=hf_your_token && ./setup.sh
+   ```
+   The same download commands `setup.sh` runs are plain `hf download
+   robbyant/lingbot-world-v2-1.3b-causal-fast --local-dir weights/lingbot-world-v2-1.3b-causal-fast`
+   and the shared T5/VAE files into `weights/lingbot-world-v2-14b-causal-fast`.
+
+**Optional depth-estimation model** (Depth Anything V2 Small, used for depth-aware dragon
+occlusion): by default it is fetched on first live run into the Hugging Face cache
+(`~/.cache/huggingface/`), not into this repo. To keep it in the ignored weights folder
+instead, download e.g.
+`hf download depth-anything/Depth-Anything-V2-Small-hf --local-dir weights/depth-anything/Depth-Anything-V2-Small-hf`
+and run with `STORM_DEPTH_MODEL=$PWD/weights/depth-anything/Depth-Anything-V2-Small-hf`.
+Set `STORM_DEPTH=0` to disable depth occlusion entirely.
 
 ## Quick start — local CPU mode (no GPU, no weights)
 

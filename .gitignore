@@ -224,7 +224,14 @@ __marimo__/
 
 .venv/
 .inductor_cache/
+# AI model weights and local model caches — never commit these; place them under weights/
 weights/
+models/
+hf_cache/
+.cache/huggingface/
+*.safetensors
+*.pth
+*.ckpt
 wheels/
 outputs/
 __pycache__/
