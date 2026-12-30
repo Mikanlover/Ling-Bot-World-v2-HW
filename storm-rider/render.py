@@ -24,15 +24,36 @@ out vec2 uv;
 void main() { uv = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2); gl_Position = vec4(uv * 2 - 1, 0, 1); }"""
 
 BACKGROUND_FS = """#version 330
-uniform sampler2D frame; uniform mat3 Hom; uniform vec2 size; uniform bool warp;
+uniform sampler2D frame; uniform mat3 Hom; uniform vec2 size; uniform bool warp, bicubic;
 in vec2 uv; out vec4 color;
+vec3 texel(sampler2D t, vec2 p) {
+    return textureLod(t, clamp((p + 0.5) / size, vec2(0), vec2(1)), 0.0).rgb;
+}
+vec3 cubic(vec2 uv) {                                   // Catmull-Rom 4x4: sharper than bilinear when warped
+    vec2 pc = uv * size - 0.5;
+    vec2 f = fract(pc), b = floor(pc);
+    vec2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f));
+    vec2 w1 = 1.0 + f * f * (-2.5 + 1.5 * f);
+    vec2 w2 = f * (0.5 + f * (2.0 - 1.5 * f));
+    vec2 w3 = f * f * (-0.5 + 0.5 * f);
+    vec3 r0 = texel(frame, b + vec2(-1., -1.)) * w0.x + texel(frame, b + vec2(0., -1.)) * w1.x
+            + texel(frame, b + vec2(1., -1.)) * w2.x + texel(frame, b + vec2(2., -1.)) * w3.x;
+    vec3 r1 = texel(frame, b + vec2(-1., 0.)) * w0.x + texel(frame, b + vec2(0., 0.)) * w1.x
+            + texel(frame, b + vec2(1., 0.)) * w2.x + texel(frame, b + vec2(2., 0.)) * w3.x;
+    vec3 r2 = texel(frame, b + vec2(-1., 1.)) * w0.x + texel(frame, b + vec2(0., 1.)) * w1.x
+            + texel(frame, b + vec2(1., 1.)) * w2.x + texel(frame, b + vec2(2., 1.)) * w3.x;
+    vec3 r3 = texel(frame, b + vec2(-1., 2.)) * w0.x + texel(frame, b + vec2(0., 2.)) * w1.x
+            + texel(frame, b + vec2(1., 2.)) * w2.x + texel(frame, b + vec2(2., 2.)) * w3.x;
+    return r0 * w0.y + r1 * w1.y + r2 * w2.y + r3 * w3.y;
+}
 void main() {
     vec2 px = vec2(uv.x, 1 - uv.y) * size;              // pixel coordinates, y down as in the pinhole model
     vec3 q = warp ? Hom * vec3(px, 1) : vec3(px, 1);
     vec2 p = q.z > 0 ? q.xy / q.z / size : vec2(.5);
     vec2 inside = clamp(p, vec2(0), vec2(1));
     float miss = length(p - inside);                    // outside the AI frame: smear the edge, blurrier further out
-    color = vec4(textureLod(frame, inside, miss > 0 ? min(6, 1.5 + miss * 20) : 0.).rgb, 1);
+    if (miss > 0) color = vec4(textureLod(frame, inside, min(6, 1.5 + miss * 20)).rgb, 1);
+    else color = vec4(bicubic ? cubic(inside) : textureLod(frame, inside, 0.).rgb, 1);
 }"""
 
 FG_FS = """#version 330
@@ -53,9 +74,14 @@ void main() { vec4 w = M * vec4(pos, 1); vec4 v = V * w; vp = v.xyz; local = pos
               wn = transpose(inverse(mat3(M))) * nrm; gl_Position = P * v; }"""
 
 MESH_FS = """#version 330
-uniform sampler2D frame; uniform mat4 V; uniform vec4 color; uniform float glow, fog, scales, time;
+uniform sampler2D frame, dragon_mask; uniform vec2 screen; uniform bool mask_on;
+uniform mat4 V; uniform vec4 color; uniform float glow, fog, scales, time;
 in vec3 wn, vp, local; out vec4 outc;
 void main() {
+    if (mask_on) {
+        vec2 muv = vec2(gl_FragCoord.x / screen.x, 1.0 - gl_FragCoord.y / screen.y);
+        if (texture(dragon_mask, muv).a > 0.35) discard;   // dragon stays in front of gameplay objects
+    }
     vec3 sky = textureLod(frame, vec2(.5, .15), 6.).rgb;        // blurred top of the AI frame = sky light
     vec3 ground = textureLod(frame, vec2(.5, .85), 6.).rgb;
     vec3 n = normalize(wn), toEye = normalize(-vp), nv = normalize(mat3(V) * n);
@@ -88,9 +114,14 @@ void main() {
 }"""
 
 SPRITE_FS = """#version 330
+uniform sampler2D dragon_mask; uniform vec2 screen; uniform bool mask_on;
 uniform vec4 color; uniform float glow, seed, time, hot;
 in vec2 q; out vec4 outc;
 void main() {
+    if (mask_on) {
+        vec2 muv = vec2(gl_FragCoord.x / screen.x, 1.0 - gl_FragCoord.y / screen.y);
+        if (texture(dragon_mask, muv).a > 0.35) discard;
+    }
     float r = length(q);
     if (r > 1.0) discard;
     float ang = atan(q.y, q.x);
@@ -303,9 +334,21 @@ class Renderer:
         Hom = warp_homography(R_frame, cam.R, K_MODEL, K) if use_warp else np.eye(3)
         self.bg["Hom"].write(Hom.T.astype("f4").tobytes())
         self.bg["size"], self.bg["warp"] = (W, H), use_warp
+        self.bg["bicubic"] = bool(use_warp and ai_dragon)
         self.bg_va.render(moderngl.TRIANGLES, 3)
 
         # 2. world and 3. foreground
+        dragon_layer = self.layers.get("dragon_fg")
+        mask_on = (ai_dragon and dragon_layer is not None
+                   and not (getattr(game, "cinematic", False) or getattr(game, "landed", False)))
+        if mask_on:
+            dragon_layer[0].use(1)
+            self.mesh["dragon_mask"].value = 1
+            self.sprite["dragon_mask"].value = 1
+        self.mesh["screen"].value = self.size
+        self.sprite["screen"].value = self.size
+        self.mesh["mask_on"].value = mask_on
+        self.sprite["mask_on"].value = mask_on
         self.mesh["V"].write(V.T.astype("f4").tobytes())
         self.mesh["P"].write(P.T.astype("f4").tobytes())
         self.mesh["time"].value = time_s
