@@ -151,6 +151,10 @@ each leave 0.0 % of the screen uncovered (zoom 1.3, prediction on).
 - **AI dragon occlusion**: in live AI-dragon mode the generated dragon is part of the neural
   frame, so a depth-only mask from the dragon cutout is drawn before the 3D rings/orbs/sprites;
   gameplay objects behind the dragon are hidden instead of drawing over it.
+- **No warp smearing in AI-dragon mode**: the generated frame is displayed 1:1 (no rotation
+  homography or 1.3x zoom, which resampled/blurred the baked dragon wings during mouse look) and
+  the 3D overlays are projected with the displayed frame's camera. The landing end card freezes
+  the last AI frame instead of continuing to advance into new generations.
 - **Light sprites**: procedural additive billboards for orbs, fireballs and explosions instead of
   opaque primitives.
 - **GLSL post pipeline**: storm desaturation, rain streaks, lightning flash, chromatic aberration,

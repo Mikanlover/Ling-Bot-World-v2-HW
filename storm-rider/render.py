@@ -276,9 +276,10 @@ class Renderer:
 
     def draw(self, target, game, ai_frame, time_s, stats, warp=True, show_debug=True):
         ctx, cam = self.ctx, game.cam
+        ai_dragon = getattr(game, "ai_dragon", False)
         if ai_frame is None:
             self.shown = None                  # restarting: keep the last picture, unwarped
-        elif ai_frame is not self.shown:
+        elif ai_frame is not self.shown and not getattr(game, "landed", False):
             self.shown = ai_frame
             self.frame.write(ai_frame.rgb.tobytes())
             self.frame.build_mipmaps()
@@ -287,23 +288,36 @@ class Renderer:
         ctx.clear(0, 0, 0, 1)
         self.frame.use(0)
 
+        # In AI-dragon mode the generated dragon is part of the neural frame, so don't homography-warp
+        # the frame (rotation resampling/1.3x zoom melts the dragon wings and pushes the view closer);
+        # show each generated frame as rendered and project the 3D overlays with that frame's camera.
+        if ai_dragon:
+            K, P = K_MODEL, gl_projection(K_MODEL)
+            use_warp = False
+            R_view = self.shown.R if self.shown is not None else cam.R
+            V = se3_inverse(se3(R_view, cam.pos))
+        else:
+            K, P = self.K, self.P
+            use_warp = bool(warp)
+            V = se3_inverse(cam.T)
+
         # 1. background
         ctx.disable(moderngl.DEPTH_TEST)
         R_frame = self.shown.R if self.shown is not None else cam.R
-        self.bg["Hom"].write(warp_homography(R_frame, cam.R, K_MODEL, self.K).T.astype("f4").tobytes())
-        self.bg["size"], self.bg["warp"] = (W, H), warp
+        Hom = warp_homography(R_frame, cam.R, K_MODEL, K) if use_warp else np.eye(3)
+        self.bg["Hom"].write(Hom.T.astype("f4").tobytes())
+        self.bg["size"], self.bg["warp"] = (W, H), use_warp
         self.bg_va.render(moderngl.TRIANGLES, 3)
         if getattr(game, "ai_dragon", False) and not (getattr(game, "cinematic", False)
                                                        or getattr(game, "landed", False)):
             self._dragon_mask()
 
         # 2. world and 3. foreground
-        V = se3_inverse(cam.T)
         self.mesh["V"].write(V.T.astype("f4").tobytes())
-        self.mesh["P"].write(self.P.T.astype("f4").tobytes())
+        self.mesh["P"].write(P.T.astype("f4").tobytes())
         self.mesh["time"].value = time_s
         self.sprite["V"].write(V.T.astype("f4").tobytes())
-        self.sprite["P"].write(self.P.T.astype("f4").tobytes())
+        self.sprite["P"].write(P.T.astype("f4").tobytes())
         self.sprite["time"].value = time_s
         ctx.enable(moderngl.DEPTH_TEST | moderngl.BLEND)
         ctx.blend_func = moderngl.SRC_ALPHA, moderngl.ONE_MINUS_SRC_ALPHA
