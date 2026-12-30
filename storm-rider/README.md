@@ -152,11 +152,11 @@ each leave 0.0 % of the screen uncovered (zoom 1.3, prediction on).
   native unzoomed intrinsics and warps it only by the residual rotation between the predicted
   frame pose and the live mouse camera. With good prediction the warp is identity (no resampling
   blur or zoom); quick mouse movement turns immediately without creating a second dragon because
-  nothing is composited on top. The mesh/sprite shaders discard fragments inside the dragon
-  silhouette so the dragon stays in front of rings/orbs, a Catmull-Rom bicubic sampler sharpens
-  the warped background during vertical/horizontal mouse turns, and a mild unsharp mask counters
-  the 832×464 upscale. The frame buffer prefills only 2 frames (instead of 4) to keep input
-  latency lower. The landing end card freezes the last AI frame.
+  nothing is composited on top. No dragon mask is used: 3D rings/orbs draw normally over the AI
+  dragon. A Catmull-Rom bicubic sampler sharpens the warped background during vertical/horizontal
+  mouse turns, and a mild unsharp mask counters the 832×464 upscale. The frame buffer prefills
+  only 2 frames (instead of 4) to keep input latency lower. The landing end card freezes the last
+  AI frame.
 - **Light sprites**: procedural additive billboards for orbs, fireballs and explosions instead of
   opaque primitives.
 - **GLSL post pipeline**: storm desaturation, rain streaks, lightning flash, chromatic aberration,

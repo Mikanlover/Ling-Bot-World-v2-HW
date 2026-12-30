@@ -74,14 +74,9 @@ void main() { vec4 w = M * vec4(pos, 1); vec4 v = V * w; vp = v.xyz; local = pos
               wn = transpose(inverse(mat3(M))) * nrm; gl_Position = P * v; }"""
 
 MESH_FS = """#version 330
-uniform sampler2D frame, dragon_mask; uniform vec2 screen; uniform bool mask_on;
-uniform mat4 V; uniform vec4 color; uniform float glow, fog, scales, time;
+uniform sampler2D frame; uniform mat4 V; uniform vec4 color; uniform float glow, fog, scales, time;
 in vec3 wn, vp, local; out vec4 outc;
 void main() {
-    if (mask_on) {
-        vec2 muv = vec2(gl_FragCoord.x / screen.x, 1.0 - gl_FragCoord.y / screen.y);
-        if (texture(dragon_mask, muv).a > 0.35) discard;   // dragon stays in front of gameplay objects
-    }
     vec3 sky = textureLod(frame, vec2(.5, .15), 6.).rgb;        // blurred top of the AI frame = sky light
     vec3 ground = textureLod(frame, vec2(.5, .85), 6.).rgb;
     vec3 n = normalize(wn), toEye = normalize(-vp), nv = normalize(mat3(V) * n);
@@ -114,14 +109,9 @@ void main() {
 }"""
 
 SPRITE_FS = """#version 330
-uniform sampler2D dragon_mask; uniform vec2 screen; uniform bool mask_on;
 uniform vec4 color; uniform float glow, seed, time, hot;
 in vec2 q; out vec4 outc;
 void main() {
-    if (mask_on) {
-        vec2 muv = vec2(gl_FragCoord.x / screen.x, 1.0 - gl_FragCoord.y / screen.y);
-        if (texture(dragon_mask, muv).a > 0.35) discard;
-    }
     float r = length(q);
     if (r > 1.0) discard;
     float ang = atan(q.y, q.x);
@@ -338,17 +328,6 @@ class Renderer:
         self.bg_va.render(moderngl.TRIANGLES, 3)
 
         # 2. world and 3. foreground
-        dragon_layer = self.layers.get("dragon_fg")
-        mask_on = (ai_dragon and dragon_layer is not None
-                   and not (getattr(game, "cinematic", False) or getattr(game, "landed", False)))
-        if mask_on:
-            dragon_layer[0].use(1)
-            self.mesh["dragon_mask"].value = 1
-            self.sprite["dragon_mask"].value = 1
-        self.mesh["screen"].value = self.size
-        self.sprite["screen"].value = self.size
-        self.mesh["mask_on"].value = mask_on
-        self.sprite["mask_on"].value = mask_on
         self.mesh["V"].write(V.T.astype("f4").tobytes())
         self.mesh["P"].write(P.T.astype("f4").tobytes())
         self.mesh["time"].value = time_s
