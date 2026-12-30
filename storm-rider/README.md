@@ -98,7 +98,8 @@ chunk boundary:
   `thunder` prompt + current camera action (one chunk)
 - after the last ring (need ≥ 5 passed) → a landing zone is marked; descend into it →
   an AI-directed landing cutscene starts (4 s): player steering/firing is ignored, the camera
-  hovers at the pad and pitches down then levels out, the rider foreground is hidden, and the
+  position is locked where the landing started (no forward motion; the engine's pose planner
+  freezes too) while the view pitches down then levels out, the rider foreground is hidden, and the
   pre-encoded `landing`, `landing_touch`, `landed` prompts are consumed one stage per chunk for
   a front-facing dragon-face landing. The run ends as a win when the sequence finishes.
   Missing the zone ends the run as a loss.
@@ -147,6 +148,9 @@ each leave 0.0 % of the screen uncovered (zoom 1.3, prediction on).
 - **Hybrid compositing**: photographic dragon cutout (three alpha layers extracted from the
   example still with traced masks + GrabCut) composited over the neural stream; parallax/bank
   responds to input immediately.
+- **AI dragon occlusion**: in live AI-dragon mode the generated dragon is part of the neural
+  frame, so a depth-only mask from the dragon cutout is drawn before the 3D rings/orbs/sprites;
+  gameplay objects behind the dragon are hidden instead of drawing over it.
 - **Light sprites**: procedural additive billboards for orbs, fireballs and explosions instead of
   opaque primitives.
 - **GLSL post pipeline**: storm desaturation, rain streaks, lightning flash, chromatic aberration,

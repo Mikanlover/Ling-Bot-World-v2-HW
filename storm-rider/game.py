@@ -172,18 +172,18 @@ class Game:
             self._cut_yaw, self._cut_pitch = self.cam.yaw, self.cam.pitch
             yaw, pitch, _ = self.course.at(z["t"])
             self._cut_yaw_to, self._cut_pitch_to = yaw, pitch
+            self.cam.locked = True                   # freeze the player's position for the whole cutscene
             self.events.append({"kind": "cutscene", "input_types": ["prompt_sequence"],
                                 "prompt_sequence": list(LANDING_PROMPTS)})
 
     def _cinematic_step(self, dt):
-        """AI-directed landing: player input is ignored while the director glides the dragon onto the pad."""
+        """AI-directed landing: the player is locked in place; the model generates the landing itself."""
         self.cutscene_t += dt
         cam = self.cam
         u = min(1.0, self.cutscene_t / LANDING_SEQUENCE_S)
         ease = u * u * (3 - 2 * u)
         cam.pitch_offset = LANDING_PITCH * math.sin(math.pi * u)
-        pad = self.landing_zone["pos"]
-        cam.pos = self._cut_from + (pad - self._cut_from) * ease
+        cam.pos = self._cut_from
         dyaw = (self._cut_yaw_to - self._cut_yaw + math.pi) % (2 * math.pi) - math.pi
         cam.yaw = self._cut_yaw + dyaw * ease
         cam.pitch = self._cut_pitch + (self._cut_pitch_to - self._cut_pitch) * ease
@@ -192,7 +192,7 @@ class Game:
         cam.vel = np.zeros(3)
         if self.cutscene_t >= LANDING_SEQUENCE_S:      # cutscene ends: level view, parked on the pad
             cam.pitch_offset = 0.0
-            cam.pos = np.array(pad, dtype=float)
+            cam.pos = self._cut_from
             cam.yaw, cam.pitch = self._cut_yaw_to, self._cut_pitch_to
             cam.roll = 0.0
             self.cinematic = False

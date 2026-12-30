@@ -140,6 +140,7 @@ class FlightCamera:
         self.speed, self.vx = self.CRUISE, 0.0
         self.vel = np.zeros(3)
         self.pitch_offset = self.yaw_offset = 0.0   # scripted/cinematic look offsets
+        self.locked = False                         # True: no translation/rotation from step()
 
     @property
     def R(self):
@@ -163,6 +164,8 @@ class FlightCamera:
         return se3(self.R, self.pos)
 
     def step(self, dt, ctrl=ZERO_CTRL):
+        if self.locked:
+            return
         throttle, strafe, roll, yaw_rate, pitch_rate = (float(v) for v in ctrl)
         self.t += dt
         self.yaw += max(-self.MAX_YAW_RATE, min(self.MAX_YAW_RATE, yaw_rate)) * dt
@@ -180,6 +183,8 @@ class FlightCamera:
         """Where the dragon will be if the controls stay as they are: the same physics on a copy."""
         c = copy.copy(self)
         c.pos = np.array(self.pos, dtype=float)
+        if self.locked:
+            return c
         for _ in range(int(round(seconds / dt))):
             c.step(dt, ctrl)
         return c

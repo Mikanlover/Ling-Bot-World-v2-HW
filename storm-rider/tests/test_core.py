@@ -185,6 +185,21 @@ def test_time_limit_does_not_cancel_the_landing_cutscene():
     assert g.state == "win" and g.landed
 
 
+def test_landing_cutscene_locks_player_position():
+    g = Game(1)
+    while g.state == "play" and not g.cinematic:
+        ctrl, _ = autopilot(g)
+        g.step(1 / 60, ctrl)
+    pos = g.cam.pos.copy()
+    assert g.cam.locked and np.allclose(g.cam.predicted(2.0, ZERO_CTRL).pos, pos)
+    for _ in range(600):
+        g.step(1 / 60, (1.0, 1.0, 1.0, 1.0, 1.0))     # player input must not move the camera
+        assert np.allclose(g.cam.pos, pos)
+        if g.state != "play":
+            break
+    assert g.state == "win" and g.landed
+
+
 def test_buffer_slows_down_for_a_slow_source_and_delay_stays_bounded():
     for source_fps, max_underruns in ((16.3, 0), (15.0, 1)):
         b, n = FrameBuffer(), 0
