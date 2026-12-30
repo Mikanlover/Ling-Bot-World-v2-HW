@@ -292,14 +292,17 @@ class Renderer:
         ctx.clear(0, 0, 0, 1)
         self.frame.use(0)
 
-        # AI-dragon mode: show the generated frames raw (native, unzoomed intrinsics) with no
-        # warping/compositing of the dragon, so the model's single generated dragon stays intact;
-        # 3D overlays are projected with the displayed frame's camera.
+        # AI-dragon mode: one un-zoomed AI frame (native intrinsics) warped only by the residual
+        # rotation between the predicted frame and the live mouse camera. When prediction matches
+        # the warp is identity (no resampling blur); when the mouse moves it turns immediately.
         if ai_dragon:
             K, P = K_MODEL, gl_projection(K_MODEL)
-            use_warp = False
-            R_view = self.shown.R if self.shown is not None else cam.R
-            V = se3_inverse(se3(R_view, cam.pos))
+            use_warp = bool(warp)
+            if use_warp:
+                V = se3_inverse(cam.T)
+            else:
+                R_view = self.shown.R if self.shown is not None else cam.R
+                V = se3_inverse(se3(R_view, cam.pos))
         else:
             K, P = self.K, self.P
             use_warp = bool(warp)

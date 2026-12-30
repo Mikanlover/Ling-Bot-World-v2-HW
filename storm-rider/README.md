@@ -148,13 +148,13 @@ each leave 0.0 % of the screen uncovered (zoom 1.3, prediction on).
 - **Hybrid compositing**: photographic dragon cutout (three alpha layers extracted from the
   example still with traced masks + GrabCut) composited over the neural stream; parallax/bank
   responds to input immediately.
-- **Stable AI dragon during mouse look**: live AI-dragon mode shows each generated frame raw with
-  the native unzoomed intrinsics — no homography warp, zoom or dragon compositing — so there is
-  only the single AI-generated dragon (no duplicate/blurred warped copy). The pose planner ramps
-  poses toward the live camera instead of extrapolating the instantaneous mouse rate over the
-  model latency, avoiding swing/overshoot; 3D overlays follow the displayed frame's camera, a
-  mild unsharp mask counters the 832×464 upscale, and a depth silhouette still keeps gameplay
-  objects behind the dragon. The landing end card freezes the last AI frame.
+- **Low-latency single AI dragon**: live AI-dragon mode draws exactly one generated frame with the
+  native unzoomed intrinsics and warps it only by the residual rotation between the predicted
+  frame pose and the live mouse camera. With good prediction the warp is identity (no resampling
+  blur or zoom); quick mouse movement turns immediately without creating a second dragon because
+  nothing is composited on top. 3D overlays follow the live camera, a mild unsharp mask counters
+  the 832×464 upscale, and a depth silhouette keeps gameplay objects behind the dragon. The
+  landing end card freezes the last AI frame.
 - **Light sprites**: procedural additive billboards for orbs, fireballs and explosions instead of
   opaque primitives.
 - **GLSL post pipeline**: storm desaturation, rain streaks, lightning flash, chromatic aberration,
