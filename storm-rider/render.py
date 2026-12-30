@@ -24,12 +24,29 @@ out vec2 uv;
 void main() { uv = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2); gl_Position = vec4(uv * 2 - 1, 0, 1); }"""
 
 BACKGROUND_FS = """#version 330
-uniform sampler2D frame; uniform mat3 Hom; uniform vec2 size; uniform bool warp;
+uniform sampler2D frame, dragon_mask; uniform mat3 Hom; uniform vec2 size; uniform bool warp, ai_dragon;
 in vec2 uv; out vec4 color;
 void main() {
     vec2 px = vec2(uv.x, 1 - uv.y) * size;              // pixel coordinates, y down as in the pinhole model
     vec3 q = warp ? Hom * vec3(px, 1) : vec3(px, 1);
     vec2 p = q.z > 0 ? q.xy / q.z / size : vec2(.5);
+    if (ai_dragon) {
+        vec2 raw_uv = vec2(uv.x, 1 - uv.y);
+        // Keep the raw frame's dragon (drawn underneath as the base layer, crisp and un-warped).
+        if (texture(dragon_mask, raw_uv).a > 0.35) discard;
+        // If the warp moved the baked dragon into this pixel, sample the nearby scenery outside it.
+        float warped_mask = 0.0;
+        if (p.x >= 0.0 && p.x <= 1.0 && p.y >= 0.0 && p.y <= 1.0)
+            warped_mask = texture(dragon_mask, p).a;
+        if (warped_mask > 0.35) {
+            vec2 dir = normalize(p - vec2(.5, .62) + vec2(1e-4));
+            for (int i = 1; i <= 6; ++i) {
+                vec2 q2 = clamp(p + dir * (0.035 * float(i)), vec2(0), vec2(1));
+                p = q2;
+                if (texture(dragon_mask, q2).a < 0.35) break;
+            }
+        }
+    }
     vec2 inside = clamp(p, vec2(0), vec2(1));
     float miss = length(p - inside);                    // outside the AI frame: smear the edge, blurrier further out
     color = vec4(textureLod(frame, inside, miss > 0 ? min(6, 1.5 + miss * 20) : 0.).rgb, 1);
@@ -54,7 +71,13 @@ void main() {
     vec2 tuv = vec2(uv.x, 1 - uv.y);
     float a = texture(mask, tuv).a;
     if (a < 0.35) discard;                  // stable, un-warped dragon from the raw generated frame
-    color = vec4(textureLod(frame, tuv, 0.0).rgb, a);
+    vec3 c = textureLod(frame, tuv, 0.0).rgb;
+    vec2 d = vec2(1.0 / 832.0, 1.0 / 464.0);
+    vec3 blur = 0.25 * (textureLod(frame, tuv + vec2(d.x, 0.), 0.0).rgb +
+                        textureLod(frame, tuv - vec2(d.x, 0.), 0.0).rgb +
+                        textureLod(frame, tuv + vec2(0., d.y), 0.0).rgb +
+                        textureLod(frame, tuv - vec2(0., d.y), 0.0).rgb);
+    color = vec4(clamp(c + 0.7 * (c - blur), 0.0, 1.0), a);    // mild sharpening of the 832x464 upscale
 }"""
 
 MESH_VS = """#version 330
@@ -204,6 +227,8 @@ class Renderer:
         self.bg, self.mesh, self.post = prog(QUAD_VS, BACKGROUND_FS), prog(MESH_VS, MESH_FS), prog(QUAD_VS, POST_FS)
         self.sprite, self.fg = prog(SPRITE_VS, SPRITE_FS), prog(QUAD_VS, FG_FS)
         self.patch = prog(QUAD_VS, DRAGON_PATCH_FS)
+        self.bg["frame"].value, self.bg["dragon_mask"].value = 0, 1
+        self.bg["ai_dragon"].value = False
         self.bg_va, self.post_va, self.fg_va = ctx.vertex_array(self.bg, []), ctx.vertex_array(self.post, []), ctx.vertex_array(self.fg, [])
         self.patch_va = ctx.vertex_array(self.patch, [])
         self.meshes = {k: self._va(ctx.buffer(m.tobytes())) for k, m in dict(torus=torus(), sphere=sphere()).items()}
@@ -306,11 +331,30 @@ class Renderer:
 
         # 1. background
         ctx.disable(moderngl.DEPTH_TEST)
+        ctx.disable(moderngl.BLEND)
         R_frame = self.shown.R if self.shown is not None else cam.R
         Hom = warp_homography(R_frame, cam.R, K_MODEL, K) if use_warp else np.eye(3)
-        self.bg["Hom"].write(Hom.T.astype("f4").tobytes())
-        self.bg["size"], self.bg["warp"] = (W, H), use_warp
-        self.bg_va.render(moderngl.TRIANGLES, 3)
+        dragon_layer = self.layers.get("dragon_fg")
+        if ai_dragon:
+            # 1a. raw generated frame underneath (crisp dragon, correct un-zoomed view)
+            self.bg["Hom"].write(np.eye(3).astype("f4").T.tobytes())
+            self.bg["size"], self.bg["warp"], self.bg["ai_dragon"] = (W, H), False, False
+            self.bg_va.render(moderngl.TRIANGLES, 3)
+            # 1b. warped scenery on top, with its own dragon pixels discarded
+            if use_warp:
+                if dragon_layer is not None:
+                    dragon_layer[0].use(1)
+                    self.bg["Hom"].write(Hom.T.astype("f4").tobytes())
+                    self.bg["size"], self.bg["warp"], self.bg["ai_dragon"] = (W, H), True, True
+                    self.bg_va.render(moderngl.TRIANGLES, 3)
+                else:
+                    self.bg["Hom"].write(Hom.T.astype("f4").tobytes())
+                    self.bg["size"], self.bg["warp"], self.bg["ai_dragon"] = (W, H), True, False
+                    self.bg_va.render(moderngl.TRIANGLES, 3)
+        else:
+            self.bg["Hom"].write(Hom.T.astype("f4").tobytes())
+            self.bg["size"], self.bg["warp"], self.bg["ai_dragon"] = (W, H), use_warp, False
+            self.bg_va.render(moderngl.TRIANGLES, 3)
 
         # 2. world and 3. foreground
         self.mesh["V"].write(V.T.astype("f4").tobytes())

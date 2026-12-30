@@ -150,10 +150,12 @@ each leave 0.0 % of the screen uncovered (zoom 1.3, prediction on).
   responds to input immediately.
 - **Stable AI dragon during mouse look**: in live AI-dragon mode the scenery is warped with the
   native (unzoomed) intrinsics for responsive mouse look, then the dragon region of the raw
-  generated frame is pasted back on top through the cutout silhouette mask. The dragon stays
-  crisp and centred instead of melting/resampling, gameplay objects behind it are covered, and
-  the view is no longer zoomed in by the old 1.3× warp. The landing end card freezes the last AI
-  frame instead of continuing to advance into new generations.
+  generated frame stays underneath while the warped layer discards its own dragon pixels (filled
+  from adjacent scenery) and the raw dragon region is pasted on top through the cutout
+  silhouette mask. Only one crisp, centred dragon is visible instead of a second warped one, the
+  wings are lightly sharpened, gameplay objects behind it are covered, and the view is no longer
+  zoomed in by the old 1.3× warp. The landing end card freezes the last AI frame instead of
+  continuing to advance into new generations.
 - **Light sprites**: procedural additive billboards for orbs, fireballs and explosions instead of
   opaque primitives.
 - **GLSL post pipeline**: storm desaturation, rain streaks, lightning flash, chromatic aberration,
