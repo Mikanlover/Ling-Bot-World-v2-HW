@@ -15,8 +15,10 @@ FX, FY, CX, CY = 415.5298, 415.6922 * H / 480, 415.77786, 239.77779 * H / 480
 K_MODEL = np.array([[FX, 0, CX], [0, FY, CY], [0, 0, 1.0]])
 
 
-def intrinsics_from_file(path, out_w=W, out_h=H):
+def intrinsics_from_file(path, out_w=None, out_h=None):
     """Load examples/NN/intrinsics.npy (832x480) and rescale it like the engine's get_Ks_transformed."""
+    out_w = W if out_w is None else out_w
+    out_h = H if out_h is None else out_h
     k = np.load(path)
     fx, fy, cx, cy = [float(v) for v in k[0]]
     return np.array([[fx * out_w / 832.0, 0.0, cx * out_w / 832.0],
@@ -74,8 +76,10 @@ def warp_homography(R_frame, R_now, K_frame, K_now):
     return K_frame @ R_frame.T @ R_now @ np.linalg.inv(K_now)
 
 
-def gl_projection(K, w=W, h=H, near=0.1, far=2000.0):
+def gl_projection(K, w=None, h=None, near=0.1, far=2000.0):
     """OpenGL clip matrix for OpenCV camera coordinates (flips y and z on the way)."""
+    w = W if w is None else w
+    h = H if h is None else h
     fx, fy, cx, cy = K[0, 0], K[1, 1], K[0, 2], K[1, 2]
     P = np.array([
         [2 * fx / w, 0, 1 - 2 * cx / w, 0],

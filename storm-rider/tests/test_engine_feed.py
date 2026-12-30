@@ -198,3 +198,11 @@ def test_dragon_seed_and_ai_dragon_prompts():
     assert "dragon" not in plain["storm"].lower()
     assert "emerald-green dragon" in dragon["storm"] and "emerald-green dragon" in dragon["thunder"]
     assert "dragon's horned face" in dragon["landing"]
+
+def test_output_size_scaling():
+    from engine_feed import output_size
+    assert output_size(1920, 1080) == (832, 464)
+    for scale in (0.75, 0.6, 0.5):
+        max_area = int(round(480 * 832 * scale * scale))
+        w, h = output_size(1920, 1080, max_area=max_area)
+        assert w % 8 == 0 and h % 8 == 0 and w * h < 832 * 464

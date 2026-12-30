@@ -97,12 +97,12 @@ class MouseLook:
 
 
 class App:
-    def __init__(self, ctx, size, predict=True, seed=1, feed=None):
+    def __init__(self, ctx, size, predict=True, seed=1, feed=None, frame_size=None):
         self.game, self.buffer, self.lock = Game(seed), FrameBuffer(prefill=2), threading.Lock()
         self.ctrl, self.warp = ZERO_CTRL, True
         self.feed = FakeFeed(self.buffer, self.sample_input, predict) if feed is None else feed
         self.game.ai_dragon = getattr(self.feed, "ai_dragon", False)
-        self.renderer = Renderer(ctx, size)
+        self.renderer = Renderer(ctx, size, frame_size=frame_size or (camera.W, camera.H))
         self.fps, self.frame_ms = 0.0, []
 
     def sample_input(self):

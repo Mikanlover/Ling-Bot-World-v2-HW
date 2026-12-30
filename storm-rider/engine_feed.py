@@ -14,6 +14,7 @@ import os
 import sys
 import threading
 import time
+import math
 from collections import deque
 
 import numpy as np
@@ -273,6 +274,14 @@ SEED_DIR = os.path.join(HERE, "assets", "seed")
 DRAGON_SEED_DIR = os.path.join(HERE, "assets", "seed_dragon")
 
 
+def output_size(img_w, img_h, max_area=480 * 832, vae_stride=8, patch=2):
+    """Model output size for an input image and max_area (same formula as lingbot.play.live)."""
+    ar = img_h / img_w
+    lat_h = round(math.sqrt(max_area * ar) // vae_stride // patch * patch)
+    lat_w = round(math.sqrt(max_area / ar) // vae_stride // patch * patch)
+    return lat_w * vae_stride, lat_h * vae_stride
+
+
 def resolve_paths(engine_root, scene="lake", image=None, action_path=None):
     """Resolve the seed image path, action_path (intrinsics dir) and scene dir for a named example scene."""
     engine_root = os.path.abspath(engine_root)
@@ -303,7 +312,7 @@ def resolve_inputs(engine_root, seed_dir=None, scene="lake", image=None, action_
 def build_live_source(engine_root, engine_feed, scene="lake", seed_dir=None, image=None, action_path=None,
                       prompt=None, storm_prompt=None, frame_num=1201, chunk_size=LATENTS, seed=42,
                       ckpt_dir=None, assets_dir=None, decoder_gpu=None, loop=True,
-                      timing_tsv=None, ai_dragon=None):
+                      timing_tsv=None, ai_dragon=None, max_area=480 * 832, timesteps_index=None):
     """Build the engine's real GPU pipeline + LiveSource with EngineFeed's pose provider.
 
     Call this on the 5090 PC, inside a process using the engine's `.venv`.
@@ -325,9 +334,8 @@ def build_live_source(engine_root, engine_feed, scene="lake", seed_dir=None, ima
     assets_dir = assets_dir or os.path.join(engine_root, "weights", "lingbot-world-v2-14b-causal-fast")
     print(f"building engine pipeline from {engine_root} (first start compiles ~2.5 min)...", flush=True)
     img = Image.open(image).convert("RGB")
-    width, height = live.output_size(*img.size)
-    if (width, height) != (832, 464):
-        raise SystemExit(f"seed image must be 16:9 (got output {width}x{height}); camera.py assumes 832x464")
+    width, height = live.output_size(*img.size, max_area=max_area)
+    print(f"model output {width}x{height} (max_area={max_area}, timesteps={timesteps_index})", flush=True)
     pipe = live.build_pipe(ckpt_dir, assets_dir, preset="fast", decoder_device_id=decoder_gpu)
     if getattr(pipe, "SUPPORTS_PROMPT_PROVIDER", False):
         library = prompt_library(prompt, ai_dragon=engine_feed.ai_dragon)
@@ -344,7 +352,8 @@ def build_live_source(engine_root, engine_feed, scene="lake", seed_dir=None, ima
     try:
         src = live.LiveSource(pipe, img, action_path, prompt, frame_num=frame_num, chunk_size=chunk_size,
                               seed=seed, timing_tsv=timing_tsv, width=width, height=height,
-                              loop=loop, control=engine_feed.control)
+                              loop=loop, control=engine_feed.control, max_area=max_area,
+                              timesteps_index=timesteps_index)
     finally:
         control_mod.make_pose_provider = orig
     engine_feed.attach(src)

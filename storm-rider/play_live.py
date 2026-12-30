@@ -18,12 +18,13 @@ import pygame
 
 import camera
 from camera import ZERO_CTRL
-from engine_feed import DRAGON_SEED_DIR, SEED_DIR, EngineFeed, build_live_source, resolve_inputs
+from engine_feed import DRAGON_SEED_DIR, SEED_DIR, EngineFeed, build_live_source, output_size, resolve_inputs
 from feed import FrameBuffer
 from game import autopilot
 from main import App, MouseLook, held_labels, read_controls
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+TIMESTEPS_PLANS = {4: (0, 250, 500, 750), 3: (0, 375, 750), 2: (0, 750)}
 
 
 def default_engine_root():
@@ -44,9 +45,16 @@ def make_app(ctx, size, args):
         seed_dir = DRAGON_SEED_DIR if os.path.isdir(DRAGON_SEED_DIR) else SEED_DIR
     image, action_path, prompt, _ = resolve_inputs(engine_root, seed_dir, args.scene,
                                                    args.image, args.action_path, args.prompt)
-    k = camera.intrinsics_from_file(os.path.join(action_path, "intrinsics.npy"))
+    from PIL import Image
+    with Image.open(image) as im:
+        img_size = im.size
+    max_area = max(1, int(round(480 * 832 * max(0.25, min(1.0, args.render_scale)) ** 2)))
+    width, height = output_size(*img_size, max_area=max_area)
+    camera.W, camera.H = width, height
+    k = camera.intrinsics_from_file(os.path.join(action_path, "intrinsics.npy"), out_w=width, out_h=height)
     camera.K_MODEL[:] = k                       # warp and 3D projection use the seed's intrinsics
-    app = App(ctx, size, seed=args.seed, feed=False)
+    timesteps_index = TIMESTEPS_PLANS[args.denoise_steps]
+    app = App(ctx, size, seed=args.seed, feed=False, frame_size=(width, height))
     engine_feed = EngineFeed(app.buffer, app.sample_input, frame_num=args.frame_num,
                              chunk_size=args.chunk_size, predict=not args.no_predict)
     app.feed = engine_feed
@@ -54,10 +62,12 @@ def make_app(ctx, size, args):
         engine_root, engine_feed, scene=args.scene, seed_dir=seed_dir, image=image,
         action_path=action_path, prompt=prompt, frame_num=args.frame_num,
         chunk_size=args.chunk_size, seed=args.seed, ckpt_dir=args.ckpt_dir, assets_dir=args.assets_dir,
-        decoder_gpu=args.decoder_gpu, loop=True, timing_tsv=args.timing_tsv)
+        decoder_gpu=args.decoder_gpu, loop=True, timing_tsv=args.timing_tsv,
+        max_area=max_area, timesteps_index=timesteps_index)
     engine_feed.prompt = "calm"
     app.game.ai_dragon = engine_feed.ai_dragon
-    print(f"engine ready: {src.width}x{src.height} @ 16 fps, prompt: {prompt[:80]!r}", flush=True)
+    print(f"engine ready: {src.width}x{src.height} @ 16 fps, {args.denoise_steps} steps, "
+          f"render_scale={args.render_scale:.2f}, prompt: {prompt[:80]!r}", flush=True)
     return app
 
 
@@ -180,6 +190,11 @@ if __name__ == "__main__":
     p.add_argument("--prompt", default=None)
     p.add_argument("--frame-num", type=int, default=1201, help="frames per rollout (1201 = 75 s at 16 fps; one run is 56 s)")
     p.add_argument("--chunk-size", type=int, default=4)
+    p.add_argument("--render-scale", type=float, default=1.0,
+                   help="background resolution scale relative to 832x464 (lower = faster generation; "
+                        "e.g. 0.75, 0.6, 0.5). Does not change the 1280x714 game window")
+    p.add_argument("--denoise-steps", type=int, default=4, choices=sorted(TIMESTEPS_PLANS),
+                   help="denoising steps per chunk (4 = default distilled schedule; 2/3 trade quality for speed)")
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--ckpt-dir", default=None)
     p.add_argument("--assets-dir", default=None)

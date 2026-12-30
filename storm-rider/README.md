@@ -55,6 +55,30 @@ on this branch.
 .venv/bin/python storm-rider/play_live.py --headless 130 --loop --timing-tsv /tmp/storm_live.tsv
 ```
 
+### Faster generation (trade background quality for speed)
+
+Two live-mode flags reduce the model cost without changing the 1280×714 game window, HUD, 3D
+rings/orbs or the 16-frame chunk cadence:
+
+```bash
+# fewer pixels: output drops from 832x464 to 496x272 (area 0.36x), attention/DiT tokens shrink
+.venv/bin/python storm-rider/play_live.py --render-scale 0.6
+
+# fewer denoising passes per chunk (4 is the default distilled schedule; 3 or 2 are faster)
+.venv/bin/python storm-rider/play_live.py --denoise-steps 2
+
+# both together: lowest latency / highest throughput, lowest background quality
+.venv/bin/python storm-rider/play_live.py --render-scale 0.6 --denoise-steps 2
+```
+
+`--render-scale` multiplies the model's `max_area` by its square (0.75 → 624×352, 0.6 →
+496×272, 0.5 → 416×224). The game camera intrinsics, renderer frame texture and projection are
+updated to the chosen output size automatically. `--denoise-steps` selects indices from the
+distilled 4-step schedule (4: 0/250/500/750, 3: 0/375/750, 2: 0/750). The default
+`--render-scale 1.0 --denoise-steps 4` remains the reference path for the report and final
+recording; because the 1.3B fast model was distilled for 4 steps, fewer steps can change
+background detail/stability and should be checked visually.
+
 The live launcher uses the lake scene (`examples/03`) as the first frame, plans camera poses with
 the same `PosePlanner` as the local prototype, and tags every generated frame with the rotation it
 was drawn for. If a seed image other than 16:9 is used, the engine output size changes and

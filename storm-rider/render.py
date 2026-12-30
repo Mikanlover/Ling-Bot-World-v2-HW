@@ -213,8 +213,9 @@ def layer_matrix(screen, tex, pivot, shift, rot_deg, zoom):
 
 
 class Renderer:
-    def __init__(self, ctx, size=(1280, 714)):
+    def __init__(self, ctx, size=(1280, 714), frame_size=(W, H)):
         self.ctx, self.size = ctx, size
+        self.frame_w, self.frame_h = frame_size
         prog = lambda vs, fs: ctx.program(vertex_shader=vs, fragment_shader=fs)
         self.bg, self.mesh, self.post = prog(QUAD_VS, BACKGROUND_FS), prog(MESH_VS, MESH_FS), prog(QUAD_VS, POST_FS)
         self.sprite, self.fg = prog(SPRITE_VS, SPRITE_FS), prog(QUAD_VS, FG_FS)
@@ -224,10 +225,10 @@ class Renderer:
         self.dyn_va = self._va(self.dyn)
         corners = np.array([[-1, -1], [1, -1], [1, 1], [-1, -1], [1, 1], [-1, 1]], "f4")
         self.sprite_va = ctx.vertex_array(self.sprite, [(ctx.buffer(corners.tobytes()), "2f", "corner")])
-        self.frame = ctx.texture((W, H), 3, alignment=1)
+        self.frame = ctx.texture((self.frame_w, self.frame_h), 3, alignment=1)
         self.frame.filter = (moderngl.LINEAR_MIPMAP_LINEAR, moderngl.LINEAR)
         self.frame.repeat_x = self.frame.repeat_y = False
-        self.frame.write(np.full((H, W, 3), 120, np.uint8).tobytes())
+        self.frame.write(np.full((self.frame_h, self.frame_w, 3), 120, np.uint8).tobytes())
         self.frame.build_mipmaps()
         self.layers = self._load_layers()
         self.hud = ctx.texture(size, 4)
@@ -236,7 +237,7 @@ class Renderer:
         self.scene_tex.repeat_x = self.scene_tex.repeat_y = False
         self.scene = ctx.framebuffer([self.scene_tex])
         self.K = zoomed(K_MODEL, ZOOM)
-        self.P = gl_projection(self.K)
+        self.P = gl_projection(self.K, w=self.frame_w, h=self.frame_h)
         self.shown, self.fade = None, 0.0
         pygame.font.init()
         mono, cinzel = os.path.join(ASSETS, "IBMPlexMono.ttf"), os.path.join(ASSETS, "Cinzel.ttf")
@@ -305,7 +306,7 @@ class Renderer:
         # rotation between the predicted frame and the live mouse camera. When prediction matches
         # the warp is identity (no resampling blur); when the mouse moves it turns immediately.
         if ai_dragon:
-            K, P = K_MODEL, gl_projection(K_MODEL)
+            K, P = K_MODEL, gl_projection(K_MODEL, w=self.frame_w, h=self.frame_h)
             use_warp = bool(warp)
             if use_warp:
                 V = se3_inverse(cam.T)
@@ -323,7 +324,7 @@ class Renderer:
         R_frame = self.shown.R if self.shown is not None else cam.R
         Hom = warp_homography(R_frame, cam.R, K_MODEL, K) if use_warp else np.eye(3)
         self.bg["Hom"].write(Hom.T.astype("f4").tobytes())
-        self.bg["size"], self.bg["warp"] = (W, H), use_warp
+        self.bg["size"], self.bg["warp"] = (self.frame_w, self.frame_h), use_warp
         self.bg["bicubic"] = bool(use_warp and ai_dragon)
         self.bg_va.render(moderngl.TRIANGLES, 3)
 
