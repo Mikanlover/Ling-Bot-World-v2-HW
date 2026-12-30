@@ -92,7 +92,8 @@ was drawn for. If a seed image other than 16:9 is used, the engine output size c
 | `feed.py` | frame buffer, pose planner, event normalization, local photographic fake feed |
 | `engine_feed.py` | bridge to the real engine: pose/composite providers, prompt library, plan→frame tag, consumer thread |
 | `game.py` | rules, no graphics |
-| `render.py` | background warp, 3D rings/enemies, additive light sprites, photographic dragon layers, post shaders, HUD |
+| `render.py` | background warp + depth-aware occlusion, 3D rings/enemies, additive light sprites, photographic dragon layers, post shaders, HUD |
+| `depth.py` | optional monocular depth (Depth Anything V2 Small) for depth-aware compositing in AI-dragon mode |
 | `play_live.py` | live window / headless launcher for the 5090 |
 | `main.py` | local window and `--demo` autopilot |
 | `lag_study.py` | simulated latency-hiding study (no GPU) |
@@ -176,11 +177,15 @@ each leave 0.0 % of the screen uncovered (zoom 1.3, prediction on).
   native unzoomed intrinsics and warps it only by the residual rotation between the predicted
   frame pose and the live mouse camera. With good prediction the warp is identity (no resampling
   blur or zoom); quick mouse movement turns immediately without creating a second dragon because
-  nothing is composited on top. No dragon mask is used: 3D rings/orbs draw normally over the AI
-  dragon. A Catmull-Rom bicubic sampler sharpens the warped background during vertical/horizontal
-  mouse turns, and a mild unsharp mask counters the 832×464 upscale. The frame buffer prefills
-  only 2 frames (instead of 4) to keep input latency lower. The landing end card freezes the last
-  AI frame.
+  nothing is composited on top. No dragon mask is used: a monocular depth map (Depth Anything V2
+  Small, `depth.py`) is estimated per chunk by a background worker and written into the depth
+  buffer by the background pass, so rings/orbs behind the AI dragon are depth-tested while the
+  RGB frame and depth map warp together with the same residual homography (this stays aligned
+  during mouse look and bank/roll). Set `STORM_DEPTH=0` to disable and fall back to drawing game
+  content over the dragon. A Catmull-Rom bicubic sampler sharpens the warped background during
+  vertical/horizontal mouse turns, and a mild unsharp mask counters the 832×464 upscale. The
+  frame buffer prefills only 2 frames (instead of 4) to keep input latency lower. The landing end
+  card freezes the last AI frame.
 - **Light sprites**: procedural additive billboards for orbs, fireballs and explosions instead of
   opaque primitives.
 - **GLSL post pipeline**: storm desaturation, rain streaks, lightning flash, chromatic aberration,
@@ -192,8 +197,9 @@ each leave 0.0 % of the screen uncovered (zoom 1.3, prediction on).
 
 ## Known limitations / next checks
 
-Not yet measured on the 5090: live s/chunk and peak VRAM with a 75 s rollout, prompt-switch
-behaviour, warp angle calibration, pitch sign, and rendering speed while the model runs on the
-same GPU. The default seed uses `examples/03` intrinsics (`fx≈415.5`), so the hard-coded
+Depth-aware occlusion is live only in AI-dragon mode and updates once per chunk; the threshold
+(`smoothstep(.40, .60)` on the normalized inverse depth) may need tuning for new prompts/seeds.
+Set `STORM_DEPTH=0` to restore the previous draw-over-dragon behaviour. Live 5090 profiling
+(`play_live.py --headless 130 --loop`) is recorded in the technical report. The default seed uses `examples/03` intrinsics (`fx≈415.5`), so the hard-coded
 `camera.K_MODEL` (from `examples/05`, `fx≈502.9`) must be aligned with the chosen seed before
 live recording.

@@ -24,7 +24,8 @@ out vec2 uv;
 void main() { uv = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2); gl_Position = vec4(uv * 2 - 1, 0, 1); }"""
 
 BACKGROUND_FS = """#version 330
-uniform sampler2D frame; uniform mat3 Hom; uniform vec2 size; uniform bool warp, bicubic;
+uniform sampler2D frame, depth_map; uniform mat3 Hom; uniform vec2 size; uniform bool warp, bicubic, use_depth;
+uniform float z_fg, z_bg, p_near, p_far;
 in vec2 uv; out vec4 color;
 vec3 texel(sampler2D t, vec2 p) {
     return textureLod(t, clamp((p + 0.5) / size, vec2(0), vec2(1)), 0.0).rgb;
@@ -47,6 +48,7 @@ vec3 cubic(vec2 uv) {                                   // Catmull-Rom 4x4: shar
     return r0 * w0.y + r1 * w1.y + r2 * w2.y + r3 * w3.y;
 }
 void main() {
+    gl_FragDepth = 1.0;                                 // default: far plane (no occlusion)
     vec2 px = vec2(uv.x, 1 - uv.y) * size;              // pixel coordinates, y down as in the pinhole model
     vec3 q = warp ? Hom * vec3(px, 1) : vec3(px, 1);
     vec2 p = q.z > 0 ? q.xy / q.z / size : vec2(.5);
@@ -54,6 +56,18 @@ void main() {
     float miss = length(p - inside);                    // outside the AI frame: smear the edge, blurrier further out
     if (miss > 0) color = vec4(textureLod(frame, inside, min(6, 1.5 + miss * 20)).rgb, 1);
     else color = vec4(bicubic ? cubic(inside) : textureLod(frame, inside, 0.).rgb, 1);
+    if (use_depth) {
+        // Depth-aware compositing: foreground pixels (dragon / rider hands) write a near depth so
+        // rings and orbs behind them fail the depth test; everything else stays at the far plane.
+        float d = texture(depth_map, inside).r;         // 1 = near, 0 = far (monocular inverse depth)
+        float fg = smoothstep(.40, .60, d);
+        // Map in log-depth so moderate foreground confidence is already close enough to occlude
+        // distant rings (linear mix would leave most of the range near the far plane).
+        float z = miss > 0 ? 1e6 : z_bg * exp(-fg * log(z_bg / z_fg));
+        float ndc = (p_far + p_near) / (p_far - p_near)
+                  - (2.0 * p_far * p_near / (p_far - p_near)) / max(z, 1e-4);
+        gl_FragDepth = clamp(0.5 * (ndc + 1.0), 0.0, 1.0);
+    }
 }"""
 
 FG_FS = """#version 330
@@ -230,6 +244,14 @@ class Renderer:
         self.frame.repeat_x = self.frame.repeat_y = False
         self.frame.write(np.full((self.frame_h, self.frame_w, 3), 120, np.uint8).tobytes())
         self.frame.build_mipmaps()
+        self.depth_tex = ctx.texture((self.frame_w, self.frame_h), 1,
+                                     np.zeros((self.frame_h, self.frame_w), "f4").tobytes(),
+                                     dtype="f4")
+        self.depth_tex.filter = (moderngl.LINEAR, moderngl.LINEAR)
+        self.depth_tex.repeat_x = self.depth_tex.repeat_y = False
+        self.have_depth = False
+        self.depth_enabled = os.environ.get("STORM_DEPTH", "1") != "0"
+        self.depth_z_fg, self.depth_z_bg = 1.0, 2000.0
         self.layers = self._load_layers()
         self.hud = ctx.texture(size, 4)
         self.msaa = ctx.framebuffer([ctx.renderbuffer(size, 4, samples=4)], ctx.depth_renderbuffer(size, samples=4))
@@ -297,6 +319,11 @@ class Renderer:
             self.shown = ai_frame
             self.frame.write(ai_frame.rgb.tobytes())
             self.frame.build_mipmaps()
+            depth = getattr(ai_frame, "depth", None)
+            if (ai_dragon and self.depth_enabled and depth is not None
+                    and depth.shape == (self.frame_h, self.frame_w)):
+                self.depth_tex.write(np.ascontiguousarray(depth, "f4").tobytes())
+                self.have_depth = True
         self.fade += (float(game.storm) - self.fade) * .02
         self.msaa.use()
         ctx.clear(0, 0, 0, 1)
@@ -319,13 +346,26 @@ class Renderer:
             V = se3_inverse(cam.T)
 
         # 1. background
-        ctx.disable(moderngl.DEPTH_TEST)
+        # Keep depth test on with LEQUAL during the background pass so a gl_FragDepth written by
+        # the depth-aware shader is actually stored in the depth buffer; world draws then test
+        # against it (rings/orbs behind the AI dragon are rejected).
+        ctx.enable(moderngl.DEPTH_TEST)
+        ctx.depth_func = "<="
         ctx.disable(moderngl.BLEND)
+        ctx.depth_mask = True
         R_frame = self.shown.R if self.shown is not None else cam.R
         Hom = warp_homography(R_frame, cam.R, K_MODEL, K) if use_warp else np.eye(3)
         self.bg["Hom"].write(Hom.T.astype("f4").tobytes())
         self.bg["size"], self.bg["warp"] = (self.frame_w, self.frame_h), use_warp
         self.bg["bicubic"] = bool(use_warp and ai_dragon)
+        use_depth = bool(ai_dragon and self.depth_enabled and self.have_depth
+                         and getattr(self.shown, "depth", None) is not None)
+        self.bg["use_depth"] = use_depth
+        if use_depth:
+            self.depth_tex.use(2)
+            self.bg["depth_map"].value = 2
+            self.bg["z_fg"], self.bg["z_bg"] = self.depth_z_fg, self.depth_z_bg
+            self.bg["p_near"], self.bg["p_far"] = 0.1, 2000.0
         self.bg_va.render(moderngl.TRIANGLES, 3)
 
         # 2. world and 3. foreground

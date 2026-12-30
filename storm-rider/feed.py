@@ -30,6 +30,7 @@ class AIFrame:
     R: np.ndarray                      # camera-to-world rotation it was generated for
     t_input: float                     # when the input behind it was sampled
     t_target: float = None             # when the planner expected it to be on screen
+    depth: object = None               # optional monocular inverse-depth map (1 near, 0 far)
 
 
 def normalize_event(event):

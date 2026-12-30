@@ -9,8 +9,8 @@ Outputs:
 
 Numbers labelled as measured are taken from the checked-in engine benchmark docs
 (0.98 s/chunk, 16.1 FPS, 26.4 GB peak VRAM) or measured locally by the CPU games
-(10-seed autopilot simulation and lag_study.py). Live Storm Rider GPU metrics are
-marked TODO and must be filled in from an RTX 5090 run.
+(10-seed autopilot simulation, lag_study.py) and live RTX 5090 headless profiling runs
+(Table 3).
 """
 import os
 import sys
@@ -48,14 +48,29 @@ def _font(name, paths):
     return "Times-Roman"
 
 
-F_SERIF = _font("LibSerif", ["/usr/share/fonts/liberation-serif-fonts/LiberationSerif-Regular.ttf"])
-F_SERIF_B = _font("LibSerifB", ["/usr/share/fonts/liberation-serif-fonts/LiberationSerif-Bold.ttf"])
-F_SERIF_I = _font("LibSerifI", ["/usr/share/fonts/liberation-serif-fonts/LiberationSerif-Italic.ttf"])
-F_SANS = _font("LibSans", ["/usr/share/fonts/liberation-sans-fonts/LiberationSans-Regular.ttf"])
-F_SANS_B = _font("LibSansB", ["/usr/share/fonts/liberation-sans-fonts/LiberationSans-Bold.ttf"])
-F_MONO = _font("LibMono", ["/usr/share/fonts/liberation-mono-fonts/LiberationMono-Regular.ttf"])
+_LIB = "/usr/share/fonts/truetype/liberation"
+F_SERIF = _font("LibSerif", [f"{_LIB}/LiberationSerif-Regular.ttf",
+                             "/usr/share/fonts/liberation-serif-fonts/LiberationSerif-Regular.ttf"])
+F_SERIF_B = _font("LibSerifB", [f"{_LIB}/LiberationSerif-Bold.ttf",
+                                "/usr/share/fonts/liberation-serif-fonts/LiberationSerif-Bold.ttf"])
+F_SERIF_I = _font("LibSerifI", [f"{_LIB}/LiberationSerif-Italic.ttf",
+                                "/usr/share/fonts/liberation-serif-fonts/LiberationSerif-Italic.ttf"])
+F_SANS = _font("LibSans", [f"{_LIB}/LiberationSans-Regular.ttf",
+                           "/usr/share/fonts/liberation-sans-fonts/LiberationSans-Regular.ttf"])
+F_SANS_B = _font("LibSansB", [f"{_LIB}/LiberationSans-Bold.ttf",
+                              "/usr/share/fonts/liberation-sans-fonts/LiberationSans-Bold.ttf"])
+F_MONO = _font("LibMono", [f"{_LIB}/LiberationMono-Regular.ttf",
+                           "/usr/share/fonts/liberation-mono-fonts/LiberationMono-Regular.ttf"])
 pdfmetrics.registerFontFamily("LibSerif", normal=F_SERIF, bold=F_SERIF_B, italic=F_SERIF_I,
                               boldItalic=F_SERIF_B)
+pdfmetrics.registerFontFamily("LibSerifI", normal=F_SERIF_I, bold=F_SERIF_B, italic=F_SERIF_I,
+                              boldItalic=F_SERIF_B)
+pdfmetrics.registerFontFamily("LibSans", normal=F_SANS, bold=F_SANS_B, italic=F_SANS,
+                              boldItalic=F_SANS_B)
+pdfmetrics.registerFontFamily("LibSansB", normal=F_SANS_B, bold=F_SANS_B, italic=F_SANS_B,
+                              boldItalic=F_SANS_B)
+pdfmetrics.registerFontFamily("LibMono", normal=F_MONO, bold=F_MONO, italic=F_MONO,
+                              boldItalic=F_MONO)
 
 
 # ---------------------------------------------------------------- figures
@@ -231,8 +246,8 @@ def build():
           "latency masking, ModernGL rasterization of rings/orbs/sprites, GLSL post-processing, "
           "and mid-session prompt/composite-input events that switch the model's cross-attention "
           "context without restarting the world. We report verified engine measurements from the "
-          "bundled realtime engine, measured CPU gameplay simulations, and the remaining live "
-          "RTX 5090 profiling items.", ABSTRACT),
+          "bundled realtime engine, measured CPU gameplay simulations, and live RTX 5090 headless "
+          "profiling measurements.", ABSTRACT),
         Spacer(1, 4),
     ]
 
@@ -344,7 +359,7 @@ def build():
                ["main.py / play_live.py", "60 Hz window loop, mouse capture, input mapping, live launcher/headless mode"],
                ["patches/engine_prompt_switch.patch", "engine hooks: prompt_provider, preencode_prompts, composite_input_provider"],
                ["tools/make_dragon_seed.py", "composites dragon cutout over lake seed and writes dragon prompt"],
-               ["report/ + tests/", "this report build script and CPU regression tests (22 passing)"]],
+               ["report/ + tests/", "this report build script and CPU regression tests (24 passing)"]],
               [1.05 * inch, col_w - 1.05 * inch]),
         Spacer(1, 3),
         P("Table 1. Module map of the Storm Rider project.", CAP),
@@ -403,7 +418,11 @@ def build():
           "fog. Additive billboard sprites draw orbs, fireballs, sparks and landing-zone glow. "
           "(3) Foreground: in local cutout mode a photographed dragon layer is alpha-composited "
           "with parallax/bank; in live AI-dragon mode this overlay is hidden and the model's "
-          "generated dragon is used. (4) Post/HUD: storm desaturation, procedural rain streaks, "
+          "generated dragon is used. In AI-dragon mode the background pass also writes a "
+          "monocular inverse-depth map (Depth Anything V2 Small, one estimate per chunk on a "
+          "background worker, warped with the same homography as RGB) into the depth buffer, so "
+          "rings/orbs/sprites naturally depth-test behind the generated dragon without a mask; "
+          "STORM_DEPTH=0 disables it. (4) Post/HUD: storm desaturation, procedural rain streaks, "
           "lightning flash, damage chromatic aberration/vignette, film grain and an unsharp mask "
           "are applied in one full-screen shader, then the HUD texture is mixed in. The HUD is a "
           "pygame surface uploaded each frame (health, ring pips, timer, prompt, FPS, chunk ms, "
@@ -457,8 +476,8 @@ def build():
         P("4.1  Reported engine baseline", H2),
         P("Table 2 copies the verified measurements from the bundled realtime engine documentation "
           "on one RTX 5090 (832×464, fast preset, example 03, seed 42). These are engine-level "
-          "numbers, not Storm Rider gameplay measurements; the full live run of Storm Rider on the "
-          "5090 is the remaining evaluation step."),
+          "numbers, not Storm Rider gameplay measurements; Table 3 reports the separate live Storm "
+          "Rider run measured on the same RTX 5090."),
         table([["Metric", "Value"],
                ["Model / sampler", "1.3B causal-fast, 4 denoising steps, chunk = 4 latents = 16 frames"],
                ["Steady chunk time", "0.98 s/chunk (engine docs)"],
@@ -478,31 +497,39 @@ def build():
         P("To validate the closed-loop rules without a GPU, we ran the deterministic 60 Hz Game "
           "simulation with the autopilot over ten seeds: all 10 runs win, mean run time 57.62 s "
           "(range 57.2–58.18 s), all 12 rings passed, 8–11 kills per run, HP 100. A CPU unit suite "
-          "of 22 game/camera/buffer/engine-bridge tests passes; one test that imports the OpenGL "
-          "renderer cannot run on the report machine because modernGL is not installed. The lag "
+          "of 24 game/camera/buffer/engine-bridge tests passes (all 24 in the engine virtual "
+          "environment with modernGL installed). The lag "
           "study (Fig. 3) simulates 180 s with the engine's 0.98 s chunk and 1.38 s input-to-frame "
           "delay over mouse look rates 0/10/25/40°/s with zoom 1.3: with prediction the mean "
           "uncovered screen is 5.2/8.8/18.3/27.3% (without: 6.1/9.8/20.8/32.6%), with zero "
           "underruns in the simulated buffer."),
-        P("4.3  Live RTX 5090 profiling — to complete before submission", H2),
-        P("The following live metrics must be filled from an actual Storm Rider run; they are "
-          "intentionally not estimated here (the assignment requires measured numbers only). "
-          "The headless command in the README writes timing rows for this table."),
+        P("4.3  Live RTX 5090 profiling", H2),
+        P("<b>Test platform.</b> All live measurements and local CPU runs used one workstation: "
+          "NVIDIA GeForce RTX 5090 D (32,607 MiB VRAM, compute capability 12.0 / sm_120), AMD "
+          "Ryzen 9 9950X3D 16-core / 32-thread CPU, 59 GiB RAM, Linux 7.0.0-56-generic (glibc "
+          "2.43), NVIDIA driver 595.112.13 (CUDA 13.2), Python 3.12.16 and PyTorch 2.8.0+cu128 "
+          "(CUDA 12.8, cuDNN 9.10.2). The engine baseline in Table 2 is from the bundled engine "
+          "documentation (stock RTX 5090); Table 3 is our own Storm Rider measurement on the "
+          "RTX 5090 D above."),
+        P("Measured on one RTX 5090 D (32 GB) with the seed_dragon scene, 832×464 output, "
+          "render_scale 1.0, 4 denoising steps: a 130 s headless looped run (two complete winning "
+          "runs plus a third partial run) and a second 65 s headless run with nvidia-smi polling. "
+          "Timing rows were written with --timing-tsv; values below are measured, not estimated."),
         table([["Live metric (Storm Rider, RTX 5090)", "Value / notes"],
-               ["Steady s/chunk, as-played FPS", "TODO — read timing TSV"],
-               ["First-frame latency (cold / warm)", "TODO — duration until first present"],
-               ["Input–frame delay (HUD ages, median/p95)", "TODO — play_live HUD"],
-               ["Draw time median / p99", "TODO — headless print"],
-               ["Peak VRAM, 75 s rollout", "TODO — nvidia-smi / torch"],
-               ["Underruns / dropped / warmup dropped", "TODO — HUD / summary"],
-               ["2+ minute continuous play, no OOM/freeze", "TODO — `--headless 130 --loop`"],
-               ["Prompt-switch transition (storm/thunder/landing)", "TODO — observe and time"],
-               ["Test suite (local CPU)", "22 passed; 1 blocked by missing modernGL on laptop"]],
+               ["Steady s/chunk, as-played FPS", "p50 1.021 s/chunk (p95 1.023, last-40 mean 1.005), 15.7 FPS at 16 fps target"],
+               ["First-frame latency (cold / warm)", "84.1 s first run, 83.3 s repeat on this machine (pre-existing compile cache; includes model load + first chunk)"],
+               ["Input–frame delay (HUD ages)", "mean 1.22–1.23 s across both runs (headless print; shown 2011/1003 AI frames)"],
+               ["Draw time median / p99", "2.2 ms / 3.9 ms (headless ModernGL, 1280×714)"],
+               ["Peak VRAM, 65 s rollout", "31.3 GiB (32,014 MiB, nvidia-smi polled every 0.5 s; includes ~0.35 GiB baseline)"],
+               ["Underruns / dropped / warmup dropped", "0 / 0 / 93 (130 s run); 0 / 0 / 93 (65 s run)"],
+               ["2+ minute continuous play, no OOM/freeze", "130 s headless loop: 2 full wins (57.5 s each) + 12 s of run 3, engine error none"],
+               ["Prompt-switch transition (storm/thunder/landing)", "applied at chunk boundaries; no stall beyond steady max 1.078 s/chunk (only chunks 1/2/5 compile spikes 23.9/4.6/3.0 s)"],
+               ["Test suite (local CPU)", "24 passed with modernGL in the engine venv"]],
               [1.65 * inch, col_w - 1.65 * inch]),
     ]
     story += [Spacer(1, 3),
-                  P("Table 3. Live profiling table to be completed with real RTX 5090 "
-                    "measurements; placeholders are marked TODO.", CAP),
+                  P("Table 3. Live Storm Rider profiling measurements on one RTX 5090 D "
+                    "(32 GB), 832×464, render_scale 1.0, 4 denoising steps.", CAP),
                   P("4.4  Failure cases and mitigations", H2),
                   P("<b>Fast camera rotation and drift.</b> Pure-rotation homography hides latency "
                     "only while prediction is close; a sudden mouse reversal leaves a warp residual "
@@ -514,7 +541,9 @@ def build():
                     "produced a second dragon that converged after mouse release, and a fixed "
                     "silhouette mask eventually showed extra copies as the model redrew the dragon. "
                     "Final design: draw one generated frame with residual warp only; no mask or "
-                    "dragon compositing. Trade-off: rings can draw over the dragon; documented."),
+                    "dragon compositing. Depth-aware occlusion (Section 3.3) then depth-tests the "
+                    "3D rings/orbs against a monocular depth map of the generated frame, so they "
+                    "pass behind the dragon without a hand-drawn mask while moving the camera."),
                   P("<b>Vertical look blur.</b> Bilinear resampling of the warped 832×464 frame "
                     "blurred wings on up/down turns. Mitigations: remove the artificial 1.3× zoom "
                     "in AI mode, Catmull-Rom bicubic sampling, mild post sharpening and lower "
@@ -545,14 +574,15 @@ def build():
                     "the LingBot-World 2.0 1.3B model itself; prompt events (storm/thunder/landing) "
                     "are authored by deterministic game rules, not by an autonomous LLM/VLM. Seed "
                     "assets and the dragon composite are either original/stock (Pexels lake) or "
-                    "team-generated and documented with prompts. All game rules, camera math, "
-                    "buffer design, shader code and test cases were reviewed and owned by the "
-                    "student; the AI assistant was used as an implementation aid, and every "
-                    "reported numeric value in this draft is traceable to a repository benchmark "
-                    "or a local CPU simulation."),
+                    "team-generated and documented with prompts; the exact image generator/model "
+                    "for the dragon candidates was not recorded at generation time (noted in the "
+                    "log). All game rules, camera math, buffer design, shader code and test cases "
+                    "were reviewed and owned by the student; the AI assistant was used as an "
+                    "implementation aid, and every reported numeric value is traceable to a "
+                    "repository benchmark, a local CPU simulation or the measured RTX 5090 run."),
                   P("4.7  Reproducibility and profiling protocol", H2),
-                  P("Local validation: <i>python3 -m pytest storm-rider/tests</i> (22 passed; one "
-                    "renderer-dependent test skipped on a machine without modernGL). Local demo: "
+                  P("Local validation: <i>python3 -m pytest storm-rider/tests</i> (24 passed in the engine venv "
+                    "with modernGL). Local demo: "
                     "<i>python3 storm-rider/main.py --demo shots</i>. Live launch from the "
                     "repository root with the engine venv: "
                     "<i>.venv/bin/python storm-rider/play_live.py</i>. Headless profiling: "
@@ -570,8 +600,8 @@ def build():
                     "HUD and 16-frame cadence and should be included in the final speed/quality "
                     "ablation table."),
                   P("5  Limitations and Next Steps", H1),
-                  P("Live Storm Rider numbers (Table 3), VRAM during a full 75 s rollout, and "
-                    "prompt-switch timing are still to be measured on the RTX 5090. AI-dragon "
+                  P("A raw 2–3 minute 1.0× gameplay screen recording with HUD (deliverable 2) is "
+                    "not checked into the repository yet. AI-dragon "
                     "consistency under fast rotation depends on the 1.3B model's temporal "
                     "stability; future work could add optical-flow/RIFE interpolation, smaller "
                     "chunk tuning, a dynamic director/LLM for richer event prompts, and optional "
@@ -623,8 +653,8 @@ def build():
                   P("Repository: storm-rider/ plus the engine patch; README.md launch "
                     "instructions; AI_Usage_Log.md; this technical report (5 pages, letter, "
                     "two-column); report build script and figures. Video: 2–3 minute raw 1.0× "
-                    "screen recording with HUD to be recorded on the RTX 5090; live profiling "
-                    "Table 3 to be completed from that run.", SMALL),
+                    "screen recording with HUD is still to be recorded on the RTX 5090; live "
+                    "profiling Table 3 is filled with measured values.", SMALL),
                   ]
 
     doc.build(story)

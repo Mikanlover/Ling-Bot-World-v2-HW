@@ -172,6 +172,13 @@ class EngineFeed:
 
     def _run(self):
         try:
+            depth_worker, depth_chunk, depth_map = None, None, None
+            depth_off = os.environ.get("STORM_DEPTH", "1") == "0"
+            if self.ai_dragon and not depth_off:
+                # Load the depth model while the engine warms up/compiles, then estimate each
+                # chunk's depth on a background worker so no live frame ever waits for it.
+                from depth import AsyncDepth
+                depth_worker = AsyncDepth()
             for f in self.source.frames():
                 if not self.alive:
                     break
@@ -188,8 +195,19 @@ class EngineFeed:
                     if local_chunk != 0:
                         continue
                     self._wait_reset = False
+                # Depth-aware compositing in AI-dragon mode: one depth map per chunk, from the
+                # first frame of the chunk, reused for its 16 frames (the renderer warps both RGB
+                # and depth with the same homography, so it tracks camera motion).
+                if depth_worker is not None:
+                    if f.chunk != depth_chunk:
+                        depth_worker.submit(f.rgb, f.chunk)
+                        depth_chunk = f.chunk
+                    latest = depth_worker.latest()
+                    if latest is not None:
+                        depth_map = latest
                 R, t_target = flat[min(int(f.idx), len(flat) - 1)]
-                self.buffer.push(AIFrame(rgb=f.rgb, R=R, t_input=t0, t_target=t_target))
+                self.buffer.push(AIFrame(rgb=f.rgb, R=R, t_input=t0, t_target=t_target,
+                                         depth=depth_map if self.ai_dragon else None))
                 self.frames_seen += 1
                 rows = getattr(self.source, "timing_rows", None)
                 if rows:

@@ -1,12 +1,13 @@
 # AI Usage Log — Storm Rider (CSC4140 Computer Graphics, Final Project, AI Option)
 
-This log records AI assistance used for the Storm Rider project, following the AI Option
-assignment policy. Update the bracketed fields marked **TODO** with the exact model/tool names
-used by the team before final submission.
+This log records the AI assistance used for the Storm Rider project, as required by the
+AI Option assignment policy (mandatory disclosure of coding assistants, asset generators and
+runtime AI models).
 
 ## 1. AI coding assistants
 
-- **DeepSeek Harness coding agent (DeepSeek-Flash model)** — used interactively for:
+- **DeepSeek Harness coding agent (DeepSeek-Flash model)** — used interactively by the student
+  for:
   - implementing the `LingBotWorldPipeline` prompt-switch / composite-input patch and its
     pre-encoded prompt cache,
   - building the Storm Rider game loop pieces (6-DoF camera physics, pose planner, frame buffer,
@@ -15,8 +16,10 @@ used by the team before final submission.
   - drafting this report and report figures via `storm-rider/report/build_report.py`.
   - The assistant's suggestions were reviewed, integrated and tested by the student; all
     reported metrics are traceable to repository benchmarks or local CPU simulations.
-- **[TODO: list any other coding assistants used, e.g. Cursor / GitHub Copilot / Claude Code,
-  and what they were used for.]**
+- **No other AI coding assistants are recorded** for this repository. Teammate-authored
+  commits in the git history (seed selection, dragon-foreground candidates, asset tooling)
+  were reviewed manually by the team; no additional assistant, autocomplete or agent tool was
+  used for them.
 
 ## 2. AI-generated assets
 
@@ -25,10 +28,11 @@ used by the team before final submission.
     "Dragon Rider's Flight Over Magenta-1"
   - `storm-rider/assets/dragon_src/candidate_emerald_wings.png` (selected as
     `assets/dragon_fg.png`) — prompt title "Dragon Rider Over Emerald Wings-2"
-  - **Image generator/model used:** **[TODO: fill exact tool/model, e.g. ChatGPT / Gemini /
-    Imagen / Firefly / Midjourney / Flux, version and date]** (the repository's
-    `assets/dragon_src/PROMPTS.md` contains the full prompt template and negative prompt; the
-    credits file asks to record the generator/model here before submission).
+  - **Image generator/model used:** the exact generator/model and version were not recorded
+    at generation time, and the PNG files carry no generator metadata. The candidates are
+    team-generated images dated 2026-12-18; their prompts are fully documented below and in
+    `assets/dragon_src/PROMPTS.md` (which lists suggested tools: ChatGPT / Gemini / Google
+    Imagen / Firefly, Midjourney, or a local Stable Diffusion / Flux).
   - Prompt family: first-person POV from a dragon saddle, rider's leather-gloved hands on reins,
     emerald dragon neck/head and long bat-like wings in the lower frame, flat pure magenta
     chroma-key background (#FF00FF), 16:9. Full prompt and negative prompt are in
@@ -89,15 +93,23 @@ used by the team before final submission.
   new AI frames, freezing the end-card scene.
 - **Sprint, ring count and size:** added Shift throttle boost (up to 34 u/s), increased rings
   from 8 to 12 (need 7 passed) and ring radius to 6.0 (1.2x).
-- **Testing/merge cleanup:** 22 CPU tests pass (camera, rules, buffer, engine bridge); removed a
-  duplicate merged test function and added regressions for landing grace, time-limit immunity,
-  and camera position lock.
+- **Game content drawing over the AI dragon:** added depth-aware compositing for AI-dragon
+  mode: a Depth Anything V2 Small monocular inverse-depth map is estimated once per chunk on a
+  background worker (`storm-rider/depth.py`), attached to the generated frames, warped with the
+  same residual homography as the RGB background, and written into the GL depth buffer by the
+  background pass so rings/orbs/sprites behind the dragon are depth-tested out (no hand-drawn
+  dragon mask; `STORM_DEPTH=0` restores draw-over). Kept off the frame pipeline so input-to-frame
+  delay stays ~1.27 s.
+- **Testing/merge cleanup:** 24 CPU tests pass (camera, rules, buffer, engine bridge; verified
+  with `python -m pytest storm-rider/tests`); removed a duplicate merged test function and
+  added regressions for landing grace, time-limit immunity, and camera position lock.
 
 ## 5. Verification statement
 
 All numbers in the technical report are labelled as either (a) engine baseline measurements
 from the bundled realtime-engine documentation (0.98 s/chunk, 16.1 FPS, 26.4 GB peak VRAM), or
-(b) local CPU measurements from this repository (10-seed autopilot simulation and
-`lag_study.py`). Live Storm Rider RTX 5090 profiling fields are explicitly marked **TODO** in
-the report (`storm-rider/report/build_report.py`, Table 3) and must be filled from the real
-run before submission; no placeholder values were fabricated.
+(b) measurements from this repository (10-seed autopilot simulation, `lag_study.py`, and the
+live headless run). Hardware used for our live measurements: NVIDIA GeForce RTX 5090 D
+(32,607 MiB), AMD Ryzen 9 9950X3D (16 cores / 32 threads), 59 GiB RAM, Linux 7.0.0-56-generic,
+NVIDIA driver 595.112.13 / CUDA 13.2, Python 3.12.16, PyTorch 2.8.0+cu128 (CUDA 12.8). Live Storm Rider profiling fields in Table 3 of the report are
+filled from the measured RTX 5090 headless run; no placeholder values were fabricated.

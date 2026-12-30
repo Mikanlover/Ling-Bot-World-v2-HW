@@ -1,5 +1,11 @@
 # LingBot-World 2.0 realtime
 
+> **CSC4140 final project (AI Option) — Storm Rider.** The game built on this engine lives in
+> [`storm-rider/`](storm-rider/). Launch instructions are in
+> [`storm-rider/README.md`](storm-rider/README.md), the AI disclosure is in
+> [`AI_Usage_Log.md`](AI_Usage_Log.md), and the technical report PDF is
+> [`storm-rider/report/Storm_Rider_Report.pdf`](storm-rider/report/Storm_Rider_Report.pdf).
+
 <p align="center">
   <a href="https://kaarelkaarelson.com/lingbot/"><b>Blog</b></a> &nbsp;·&nbsp;
   <a href="https://arxiv.org/abs/2607.07534">Original paper</a>
