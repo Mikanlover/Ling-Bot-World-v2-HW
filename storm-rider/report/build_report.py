@@ -228,7 +228,7 @@ def build():
     doc = BaseDocTemplate(out, pagesize=letter, leftMargin=lm, rightMargin=rm,
                           topMargin=tm, bottomMargin=bm,
                           title="Storm Rider — Technical Report",
-                          author="Li Jiachen (326040013)")
+                          author="Wang SiYuan, NOUVEAU Remi, Li Jiachen")
     doc.addPageTemplates([
         PageTemplate(id="first", frames=[title_frame, left_first, right_first], onPage=footer),
         PageTemplate(id="two", frames=[left, right], onPage=footer),
@@ -237,7 +237,7 @@ def build():
     story = [NextPageTemplate("two")]
     story += [
         P("Storm Rider: A Closed-Loop Real-Time Dragon-Riding Game on LingBot-World 2.0", TITLE),
-        P("Li Jiachen (326040013)<br/>CSC4140 Computer Graphics — Final Project, AI Option", AUTHOR),
+        P("Wang SiYuan &nbsp;·&nbsp; NOUVEAU Remi &nbsp;·&nbsp; Li Jiachen (326040013)<br/>CSC4140 Computer Graphics — Final Project, AI Option", AUTHOR),
         P("<b>Abstract.</b> Storm Rider is a closed-loop real-time game built on the 1.3B "
           "LingBot-World 2.0 causal world model. The player flies a dragon through 12 hoops, "
           "shoots hostile orbs, triggers storm and thunder prompt events, and lands in a marked "
