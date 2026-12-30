@@ -47,16 +47,6 @@ void main() {
     color = vec4(c.rgb, c.a * alpha);
 }"""
 
-DRAGON_MASK_FS = """#version 330
-uniform sampler2D layer;
-in vec2 uv; out vec4 color;
-void main() {
-    vec2 tuv = vec2(uv.x, 1 - uv.y);
-    if (texture(layer, tuv).a < 0.35) discard;
-    gl_FragDepth = 0.05;                    // close to the eye: gameplay objects behind the dragon are hidden
-    color = vec4(0.0);                      // alpha 0: leaves the AI frame (and generated dragon) untouched
-}"""
-
 MESH_VS = """#version 330
 uniform mat4 M, V, P; in vec3 pos; in vec3 nrm; out vec3 wn, vp; out vec3 local;
 void main() { vec4 w = M * vec4(pos, 1); vec4 v = V * w; vp = v.xyz; local = pos;
@@ -207,9 +197,7 @@ class Renderer:
         prog = lambda vs, fs: ctx.program(vertex_shader=vs, fragment_shader=fs)
         self.bg, self.mesh, self.post = prog(QUAD_VS, BACKGROUND_FS), prog(MESH_VS, MESH_FS), prog(QUAD_VS, POST_FS)
         self.sprite, self.fg = prog(SPRITE_VS, SPRITE_FS), prog(QUAD_VS, FG_FS)
-        self.mask = prog(QUAD_VS, DRAGON_MASK_FS)
         self.bg_va, self.post_va, self.fg_va = ctx.vertex_array(self.bg, []), ctx.vertex_array(self.post, []), ctx.vertex_array(self.fg, [])
-        self.mask_va = ctx.vertex_array(self.mask, [])
         self.meshes = {k: self._va(ctx.buffer(m.tobytes())) for k, m in dict(torus=torus(), sphere=sphere()).items()}
         self.dyn = ctx.buffer(reserve=4_000_000, dynamic=True)
         self.dyn_va = self._va(self.dyn)
@@ -316,8 +304,6 @@ class Renderer:
         self.bg["Hom"].write(Hom.T.astype("f4").tobytes())
         self.bg["size"], self.bg["warp"] = (W, H), use_warp
         self.bg_va.render(moderngl.TRIANGLES, 3)
-        if ai_dragon and not (getattr(game, "cinematic", False) or getattr(game, "landed", False)):
-            self._dragon_mask()
 
         # 2. world and 3. foreground
         self.mesh["V"].write(V.T.astype("f4").tobytes())
@@ -345,21 +331,6 @@ class Renderer:
         p["storm"], p["flash"], p["hurt"] = self.fade, game.flash, game.hurt
         p["danger"] = max(0.0, 1 - game.hp / 40)
         self.post_va.render(moderngl.TRIANGLES, 3)
-
-    def _dragon_mask(self):
-        """Depth-only silhouette of the seed dragon so 3D objects behind the AI dragon are hidden."""
-        layer = self.layers.get("dragon_fg")
-        if layer is None:
-            return
-        ctx, (tex, _) = self.ctx, layer
-        ctx.enable(moderngl.DEPTH_TEST | moderngl.BLEND)
-        ctx.blend_func = moderngl.SRC_ALPHA, moderngl.ONE_MINUS_SRC_ALPHA
-        ctx.depth_mask = True
-        tex.use(1)
-        self.mask["layer"].value = 1
-        self.mask_va.render(moderngl.TRIANGLES, 3)
-        ctx.disable(moderngl.DEPTH_TEST | moderngl.BLEND)
-        ctx.depth_mask = True
 
     def _world(self, game, t):
         from game import ORB_R, RING_R
