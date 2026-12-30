@@ -116,7 +116,7 @@ class FlightCamera:
     """A free-flying dragon: the rider owns all six degrees of freedom.
 
     ctrl = (throttle, strafe, roll, yaw_rate, pitch_rate):
-        throttle    -1..1    S slow .. W fast   (Cruise speed between MIN_SPEED and MAX_SPEED)
+        throttle    -1..2    S slow .. W fast .. W+Shift / Shift sprint (above MAX_SPEED up to SPRINT_SPEED)
         strafe      -1..1    A left .. D right  (side-slip, first-order response)
         roll        -1..1    Q bank left .. E bank right (about the forward axis)
         yaw_rate    rad/s    mouse X, positive turns right
@@ -125,7 +125,7 @@ class FlightCamera:
     integrated directly from the mouse/keys. Rates are capped at the engine's 45 deg/s pose step, so
     the model's pose planner can follow them."""
     SPEED_RESPONSE = 1.5                  # 1/s, how fast the speed follows W/S
-    MIN_SPEED, CRUISE, MAX_SPEED = 5.0, 12.0, 24.0
+    MIN_SPEED, CRUISE, MAX_SPEED, SPRINT_SPEED = 5.0, 12.0, 24.0, 34.0
     STRAFE, RESPONSE = 9.0, 4.0           # units/s at full A/D, 1/s
     MAX_ROLL, ROLL_RATE = math.radians(60), math.radians(45)
     MAX_PITCH = math.radians(75)
@@ -171,8 +171,12 @@ class FlightCamera:
         self.yaw += max(-self.MAX_YAW_RATE, min(self.MAX_YAW_RATE, yaw_rate)) * dt
         self.pitch = max(-self.MAX_PITCH, min(self.MAX_PITCH, self.pitch + pitch_rate * dt))
         self.roll = max(-self.MAX_ROLL, min(self.MAX_ROLL, self.roll + roll * self.ROLL_RATE * dt))
-        target = self.CRUISE + ((self.MAX_SPEED - self.CRUISE) if throttle > 0 else
-                                (self.CRUISE - self.MIN_SPEED)) * throttle
+        if throttle > 1.0:                    # sprint boost above the normal top speed
+            target = self.MAX_SPEED + (self.SPRINT_SPEED - self.MAX_SPEED) * min(1.0, throttle - 1.0)
+        elif throttle >= 0.0:
+            target = self.CRUISE + (self.MAX_SPEED - self.CRUISE) * throttle
+        else:
+            target = self.CRUISE - (self.CRUISE - self.MIN_SPEED) * (-throttle)
         self.speed += (target - self.speed) * (1 - math.exp(-self.SPEED_RESPONSE * dt))
         self.vx += (strafe * self.STRAFE - self.vx) * (1 - math.exp(-self.RESPONSE * dt))
         R = self.R

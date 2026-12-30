@@ -5,15 +5,15 @@ import numpy as np
 
 from camera import ZERO_CTRL, Course, FlightCamera, rotation
 
-N_RINGS, RINGS_TO_WIN = 8, 5
-RING_R, RING_EVERY = 5.0, 7.0          # units, course seconds between hoops
+N_RINGS, RINGS_TO_WIN = 12, 7
+RING_R, RING_EVERY = 6.0, 7.0          # units (1.2x the old 5.0), course seconds between hoops
 ORB_R, FIRE_SPEED, ORB_SPEED = 1.6, 90.0, 14.0
 MISS_DAMAGE, HIT_DAMAGE = 10, 15
 AIM_ASSIST = math.radians(8)           # shots snap to an orb this close to the crosshair
 STORM_AFTER = 4                        # rings
 TIME_LIMIT = 120.0                     # seconds to get through the course before the storm wins
 ASCEND_THUNDER_Y = 2.4                 # climb this far during the storm to call down thunder
-LANDING_T = (N_RINGS + 1) * RING_EVERY  # landing zone appears after the last ring (63 s)
+LANDING_T = (N_RINGS + 1) * RING_EVERY  # landing zone appears after the last ring (91 s)
 LANDING_DEPTH = 3.2                    # below the course rail
 LANDING_R, LANDING_Y = 10.0, -2.0      # zone radius; below this rail height is "on the ground"
 LANDING_ABOVE = LANDING_Y + LANDING_DEPTH   # 1.2 above the pad centre (last descent gate)

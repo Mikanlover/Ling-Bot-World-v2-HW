@@ -47,14 +47,14 @@ void main() {
     color = vec4(c.rgb, c.a * alpha);
 }"""
 
-DRAGON_MASK_FS = """#version 330
-uniform sampler2D layer;
+DRAGON_PATCH_FS = """#version 330
+uniform sampler2D frame, mask;
 in vec2 uv; out vec4 color;
 void main() {
     vec2 tuv = vec2(uv.x, 1 - uv.y);
-    if (texture(layer, tuv).a < 0.35) discard;
-    gl_FragDepth = 0.05;                    // close to the eye: 3D game objects behind the dragon are hidden
-    color = vec4(0.0);                      // alpha 0: leaves the AI background (and the generated dragon) untouched
+    float a = texture(mask, tuv).a;
+    if (a < 0.35) discard;                  // stable, un-warped dragon from the raw generated frame
+    color = vec4(textureLod(frame, tuv, 0.0).rgb, a);
 }"""
 
 MESH_VS = """#version 330
@@ -203,9 +203,9 @@ class Renderer:
         prog = lambda vs, fs: ctx.program(vertex_shader=vs, fragment_shader=fs)
         self.bg, self.mesh, self.post = prog(QUAD_VS, BACKGROUND_FS), prog(MESH_VS, MESH_FS), prog(QUAD_VS, POST_FS)
         self.sprite, self.fg = prog(SPRITE_VS, SPRITE_FS), prog(QUAD_VS, FG_FS)
-        self.mask = prog(QUAD_VS, DRAGON_MASK_FS)
+        self.patch = prog(QUAD_VS, DRAGON_PATCH_FS)
         self.bg_va, self.post_va, self.fg_va = ctx.vertex_array(self.bg, []), ctx.vertex_array(self.post, []), ctx.vertex_array(self.fg, [])
-        self.mask_va = ctx.vertex_array(self.mask, [])
+        self.patch_va = ctx.vertex_array(self.patch, [])
         self.meshes = {k: self._va(ctx.buffer(m.tobytes())) for k, m in dict(torus=torus(), sphere=sphere()).items()}
         self.dyn = ctx.buffer(reserve=4_000_000, dynamic=True)
         self.dyn_va = self._va(self.dyn)
@@ -288,14 +288,17 @@ class Renderer:
         ctx.clear(0, 0, 0, 1)
         self.frame.use(0)
 
-        # In AI-dragon mode the generated dragon is part of the neural frame, so don't homography-warp
-        # the frame (rotation resampling/1.3x zoom melts the dragon wings and pushes the view closer);
-        # show each generated frame as rendered and project the 3D overlays with that frame's camera.
+        # AI-dragon mode: warp only the scenery with the native (unzoomed) intrinsics for responsive
+        # mouse look, then paste the un-warped dragon region from the raw frame back on top so the
+        # generated dragon stays crisp and centred during camera movement.
         if ai_dragon:
             K, P = K_MODEL, gl_projection(K_MODEL)
-            use_warp = False
-            R_view = self.shown.R if self.shown is not None else cam.R
-            V = se3_inverse(se3(R_view, cam.pos))
+            use_warp = bool(warp)
+            if use_warp:
+                V = se3_inverse(cam.T)
+            else:
+                R_view = self.shown.R if self.shown is not None else cam.R
+                V = se3_inverse(se3(R_view, cam.pos))
         else:
             K, P = self.K, self.P
             use_warp = bool(warp)
@@ -308,9 +311,6 @@ class Renderer:
         self.bg["Hom"].write(Hom.T.astype("f4").tobytes())
         self.bg["size"], self.bg["warp"] = (W, H), use_warp
         self.bg_va.render(moderngl.TRIANGLES, 3)
-        if getattr(game, "ai_dragon", False) and not (getattr(game, "cinematic", False)
-                                                       or getattr(game, "landed", False)):
-            self._dragon_mask()
 
         # 2. world and 3. foreground
         self.mesh["V"].write(V.T.astype("f4").tobytes())
@@ -322,6 +322,8 @@ class Renderer:
         ctx.enable(moderngl.DEPTH_TEST | moderngl.BLEND)
         ctx.blend_func = moderngl.SRC_ALPHA, moderngl.ONE_MINUS_SRC_ALPHA
         self._world(game, time_s)
+        if ai_dragon and not (getattr(game, "cinematic", False) or getattr(game, "landed", False)):
+            self._dragon_patch()
         if not (getattr(game, "cinematic", False) or getattr(game, "landed", False)
                 or getattr(game, "ai_dragon", False)):
             self._foreground(cam, game, time_s)
@@ -339,20 +341,20 @@ class Renderer:
         p["danger"] = max(0.0, 1 - game.hp / 40)
         self.post_va.render(moderngl.TRIANGLES, 3)
 
-    def _dragon_mask(self):
-        """Depth-only silhouette of the seed dragon so rings/orbs don't draw over the AI-generated dragon."""
+    def _dragon_patch(self):
+        """Un-warped dragon region of the raw AI frame, masked by the cutout silhouette."""
         layer = self.layers.get("dragon_fg")
         if layer is None:
             return
         ctx, (tex, _) = self.ctx, layer
-        ctx.enable(moderngl.DEPTH_TEST | moderngl.BLEND)
+        ctx.disable(moderngl.DEPTH_TEST)
+        ctx.enable(moderngl.BLEND)
         ctx.blend_func = moderngl.SRC_ALPHA, moderngl.ONE_MINUS_SRC_ALPHA
-        ctx.depth_mask = True
-        tex.use(0)
-        self.mask["layer"].value = 0
-        self.mask_va.render(moderngl.TRIANGLES, 3)
-        ctx.disable(moderngl.DEPTH_TEST | moderngl.BLEND)
-        ctx.depth_mask = True
+        self.frame.use(0)
+        tex.use(1)
+        self.patch["frame"].value = 0
+        self.patch["mask"].value = 1
+        self.patch_va.render(moderngl.TRIANGLES, 3)
 
     def _world(self, game, t):
         from game import ORB_R, RING_R
@@ -529,7 +531,8 @@ class Renderer:
             pygame.draw.line(s, (255, 240, 205, 170), (cx + dx * 18, cy + dy * 18), (cx + dx * 25, cy + dy * 25), 2)
 
         if game.t < 8 and game.state == "play":
-            hint = "W/S speed  ·  A/D slip  ·  Q/E bank  ·  mouse look  ·  SPACE fire  ·  F1 telemetry  ·  F2 warp  ·  R restart"
+            hint = ("W/S speed  ·  SHIFT sprint  ·  A/D slip  ·  Q/E bank  ·  mouse look  ·  SPACE fire  ·  "
+                    "F1 telemetry  ·  F2 warp  ·  R restart")
             txt(hint, 22, h - 32, self.small, (232, 236, 242, 210), shadow=True)
         if game.landing_active and game.state == "play":
             dist = float(np.linalg.norm(game.cam.pos - game.landing_zone["pos"]))

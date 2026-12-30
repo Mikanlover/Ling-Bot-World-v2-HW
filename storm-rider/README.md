@@ -2,7 +2,7 @@
 
 A closed-loop dragon-riding game built around the LingBot-World 2.0 (1.3B) real-time world model.
 
-Ride a dragon along a winding course: fly through at least 5 of 8 rings, dodge or shoot the orbs.
+Ride a dragon along a winding course: fly through at least 7 of 12 rings (1.2× larger hoops), dodge or shoot the orbs.
 A storm breaks after ring 4, and climbing high during the storm calls down thunder. After the last
 ring a glowing landing zone appears beside the course: descend into it to land and end the run.
 Entering the zone starts a hands-off AI landing cutscene (the player loses control, the 2D rider
@@ -31,7 +31,7 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 .venv/bin/pip install pytest && .venv/bin/python -m pytest tests
 ```
 
-Controls: like riding a dragon. **W/S** speed up / slow down, **A/D** side-slip left / right,
+Controls: like riding a dragon. **W/S** speed up / slow down, **Shift** sprint (full speed alone, W+Shift max sprint), **A/D** side-slip left / right,
 **Q/E** bank left / right, **mouse** looks (yaw / pitch, captured relative pointer).
 Space fires, R restarts, F1 toggles telemetry, F2 toggles the latency-hiding warp, Esc quits.
 
@@ -148,13 +148,12 @@ each leave 0.0 % of the screen uncovered (zoom 1.3, prediction on).
 - **Hybrid compositing**: photographic dragon cutout (three alpha layers extracted from the
   example still with traced masks + GrabCut) composited over the neural stream; parallax/bank
   responds to input immediately.
-- **AI dragon occlusion**: in live AI-dragon mode the generated dragon is part of the neural
-  frame, so a depth-only mask from the dragon cutout is drawn before the 3D rings/orbs/sprites;
-  gameplay objects behind the dragon are hidden instead of drawing over it.
-- **No warp smearing in AI-dragon mode**: the generated frame is displayed 1:1 (no rotation
-  homography or 1.3x zoom, which resampled/blurred the baked dragon wings during mouse look) and
-  the 3D overlays are projected with the displayed frame's camera. The landing end card freezes
-  the last AI frame instead of continuing to advance into new generations.
+- **Stable AI dragon during mouse look**: in live AI-dragon mode the scenery is warped with the
+  native (unzoomed) intrinsics for responsive mouse look, then the dragon region of the raw
+  generated frame is pasted back on top through the cutout silhouette mask. The dragon stays
+  crisp and centred instead of melting/resampling, gameplay objects behind it are covered, and
+  the view is no longer zoomed in by the old 1.3× warp. The landing end card freezes the last AI
+  frame instead of continuing to advance into new generations.
 - **Light sprites**: procedural additive billboards for orbs, fireballs and explosions instead of
   opaque primitives.
 - **GLSL post pipeline**: storm desaturation, rain streaks, lightning flash, chromatic aberration,

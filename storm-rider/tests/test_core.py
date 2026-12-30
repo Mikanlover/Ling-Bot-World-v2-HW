@@ -8,7 +8,8 @@ import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from camera import *
 from feed import AIFrame, FrameBuffer, PosePlanner
-from game import (ASCEND_THUNDER_Y, Game, LANDING_GRACE_MARGIN, LANDING_T, TIME_LIMIT, autopilot)
+from game import (ASCEND_THUNDER_Y, Game, LANDING_GRACE_MARGIN, LANDING_T, N_RINGS, RING_R,
+                  RINGS_TO_WIN, TIME_LIMIT, autopilot)
 
 
 def project(K, X):
@@ -52,6 +53,11 @@ def test_dragon_controls_full_six_dof():
     assert math.isclose(c.roll, roll)
     c.step(1 / 60, (0.0, 0.0, 0.0, 0.0, math.radians(20)))
     assert c.pitch > 0
+    # Shift sprint is carried as throttle > 1 and reaches SPRINT_SPEED above MAX_SPEED
+    c = FlightCamera()
+    for _ in range(240):
+        c.step(1 / 60, (1.5, 0.0, 0.0, 0.0, 0.0))
+    assert c.MAX_SPEED < c.speed <= c.SPRINT_SPEED + 1e-6
 
 
 def test_warp_maps_a_far_point_between_views():
@@ -141,7 +147,7 @@ def test_landing_zone_ends_the_run_and_missing_it_loses():
         if fire:
             g.shoot()
         g.step(1 / 60, ctrl)
-    assert g.landing_active and g.next_ring == len(g.rings) and g.passed >= 5
+    assert g.landing_active and g.next_ring == len(g.rings) and g.passed >= RINGS_TO_WIN
     dist = float(np.linalg.norm(g.cam.pos - g.landing_zone["pos"]))
     assert g.landing_grace >= dist / g.cam.MIN_SPEED + LANDING_GRACE_MARGIN - 1e-6
     while g.state == "play" and not g.cinematic:
@@ -210,6 +216,10 @@ def test_buffer_slows_down_for_a_slow_source_and_delay_stays_bounded():
                 n += 1
             b.poll(t)
         assert b.underruns <= max_underruns and b.dropped == 0 and b.depth() < 12, (source_fps, b.underruns, b.depth())
+
+
+def test_more_and_bigger_rings():
+    assert N_RINGS == 12 and RINGS_TO_WIN == 7 and abs(RING_R - 6.0) < 1e-9
 
 
 def test_mouse_look_ignores_the_recentre_warp():

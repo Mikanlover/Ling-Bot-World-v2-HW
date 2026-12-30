@@ -26,6 +26,9 @@ def read_controls(k, mouse_dx, mouse_dy, dt):
     W/S speed, A/D side-slip, Q/E bank, mouse looks (yaw/pitch). Rates are per second so the pose
     planner can roll them forward over the latency."""
     throttle = float((k[pygame.K_w] or k[pygame.K_UP]) - (k[pygame.K_s] or k[pygame.K_DOWN]))
+    if k[pygame.K_LSHIFT] or k[pygame.K_RSHIFT]:
+        if throttle >= 0:                  # Shift: full speed; W + Shift: sprint beyond MAX_SPEED
+            throttle += 1.0
     strafe = float((k[pygame.K_d] or k[pygame.K_RIGHT]) - (k[pygame.K_a] or k[pygame.K_LEFT]))
     roll = float(k[pygame.K_e] - k[pygame.K_q])
     dt = max(dt, 1e-3)
@@ -40,6 +43,7 @@ def held_labels(k):
     w, s = k[pygame.K_w] or k[pygame.K_UP], k[pygame.K_s] or k[pygame.K_DOWN]
     a, d = k[pygame.K_a] or k[pygame.K_LEFT], k[pygame.K_d] or k[pygame.K_RIGHT]
     return " ".join(n for n, on in (("fast", w), ("slow", s), ("left", a), ("right", d),
+                                     ("SPRINT", k[pygame.K_LSHIFT] or k[pygame.K_RSHIFT]),
                                      ("bankL", k[pygame.K_q]), ("bankR", k[pygame.K_e]),
                                      ("FIRE", k[pygame.K_SPACE])) if on)
 
