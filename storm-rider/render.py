@@ -293,7 +293,8 @@ class Renderer:
         ctx.enable(moderngl.DEPTH_TEST | moderngl.BLEND)
         ctx.blend_func = moderngl.SRC_ALPHA, moderngl.ONE_MINUS_SRC_ALPHA
         self._world(game, time_s)
-        if not (getattr(game, "cinematic", False) or getattr(game, "landed", False)):
+        if not (getattr(game, "cinematic", False) or getattr(game, "landed", False)
+                or getattr(game, "ai_dragon", False)):
             self._foreground(cam, game, time_s)
         ctx.disable(moderngl.DEPTH_TEST | moderngl.BLEND)
         ctx.copy_framebuffer(self.scene, self.msaa)
@@ -487,7 +488,8 @@ class Renderer:
             hint = "W/S speed  ·  A/D slip  ·  Q/E bank  ·  mouse look  ·  SPACE fire  ·  F1 telemetry  ·  F2 warp  ·  R restart"
             txt(hint, 22, h - 32, self.small, (232, 236, 242, 210), shadow=True)
         if game.landing_active and game.state == "play":
-            hint = "LAND IN THE GLOWING ZONE"
+            dist = float(np.linalg.norm(game.cam.pos - game.landing_zone["pos"]))
+            hint = f"LAND IN THE GLOWING ZONE  ({dist:.0f} m)"
             img = self.title.render(hint, True, (170, 245, 255))
             txt(hint, cx - img.get_width() // 2, h - 70, self.title, (170, 245, 255), shadow=True)
 

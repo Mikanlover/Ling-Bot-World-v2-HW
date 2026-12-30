@@ -186,3 +186,15 @@ def test_prompt_sequence_advances_one_stage_per_chunk():
     assert feed.prompt == "landed"
     feed.restart()
     assert not feed._sequence and feed._prompt_name == "calm"
+
+
+def test_dragon_seed_and_ai_dragon_prompts():
+    from engine_feed import DRAGON_SEED_DIR, prompt_library
+    for name in ("image.jpg", "intrinsics.npy", "prompt.txt"):
+        assert os.path.isfile(os.path.join(DRAGON_SEED_DIR, name)), name
+    assert "dragon" in open(os.path.join(DRAGON_SEED_DIR, "prompt.txt")).read().lower()
+    plain = prompt_library("base")
+    dragon = prompt_library("base", ai_dragon=True)
+    assert "dragon" not in plain["storm"].lower()
+    assert "emerald-green dragon" in dragon["storm"] and "emerald-green dragon" in dragon["thunder"]
+    assert "dragon's horned face" in dragon["landing"]

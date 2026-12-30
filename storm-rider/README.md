@@ -12,8 +12,14 @@ The AI model draws the far landscape; we draw the dragon, rings, enemies, light 
 lightning and HUD at 60 FPS and composite them over the neural stream.
 
 **Local mode** uses `FakeFeed`: a photographic lake plate with the engine's published timing and the
-same frame/pose contract, so the whole game runs on the laptop without a GPU.
-**Live mode** reads frames from the real LingBot-World engine on the RTX 5090 (see below).
+same frame/pose contract, so the whole game runs on the laptop without a GPU (the dragon is the 2D
+cutout overlay).
+**Live mode** reads frames from the real LingBot-World engine on the RTX 5090 and seeds it with
+`assets/seed_dragon/`: our dragon cutout composited onto the lake seed, plus a dragon prompt in the
+style of the upstream repo's `examples/05` dragon scene (`tools/make_dragon_seed.py` rebuilds it).
+The model therefore generates and animates the dragon itself, and the 2D rider/dragon foreground
+overlay is hidden (`game.ai_dragon`). Pass `--seed-dir assets/seed` to use the old landscape-only
+seed and 2D dragon overlay instead.
 
 ## Run locally (no GPU)
 
@@ -67,6 +73,7 @@ was drawn for. If a seed image other than 16:9 is used, the engine output size c
 | `main.py` | local window and `--demo` autopilot |
 | `lag_study.py` | simulated latency-hiding study (no GPU) |
 | `tools/make_assets.py` | rebuilds `assets/` from the engine's example images |
+| `tools/make_dragon_seed.py` | composites our dragon onto the lake seed and writes the AI-dragon seed + prompt |
 | `patches/engine_prompt_switch.patch` | adds pre-encoded prompt switching + composite input hooks to `lingbot_world.py` |
 | `tests/` | camera, game, buffer, pose-provider and engine-bridge tests (CPU) |
 

@@ -17,7 +17,8 @@ LANDING_T = (N_RINGS + 1) * RING_EVERY  # landing zone appears after the last ri
 LANDING_DEPTH = 3.2                    # below the course rail
 LANDING_R, LANDING_Y = 10.0, -2.0      # zone radius; below this rail height is "on the ground"
 LANDING_ABOVE = LANDING_Y + LANDING_DEPTH   # 1.2 above the pad centre (last descent gate)
-LANDING_GRACE = 5.0                    # seconds from the zone appearing to touch down
+LANDING_GRACE = 5.0                    # minimum seconds from the zone appearing to touch down
+LANDING_GRACE_MARGIN = 4.0             # extra seconds on top of flying there at min speed
 LANDING_SEQUENCE_S = 4.0               # AI-generated landing cutscene after entering the zone
 LANDING_PROMPTS = ("landing", "landing_touch", "landed")
 LANDING_PITCH = math.radians(-8.0)     # director looks down at the pad, then levels out
@@ -49,6 +50,7 @@ class Game:
         self.cinematic = False
         self.cutscene_t = 0.0
         self.landing_started = 0.0
+        self.landing_grace = LANDING_GRACE
         yaw, pitch, p = self.course.at(LANDING_T)
         rail = rotation(yaw, pitch)
         self.landing_zone = dict(pos=p + rail[:, 1] * LANDING_DEPTH, R=rail, radius=LANDING_R, t=LANDING_T)
@@ -86,12 +88,12 @@ class Game:
             return
         self.t += dt
         self.cooldown, self.hurt, self.flash = self.cooldown - dt, max(0, self.hurt - 1.5 * dt), max(0, self.flash - 4 * dt)
-        if self.t >= TIME_LIMIT:
-            self.state = "lose"
-            return
         self.ctrl = ctrl
         if self.cinematic:
             self._cinematic_step(dt)
+            return
+        if self.t >= TIME_LIMIT and not self.landing_active:
+            self.state = "lose"
             return
         before = self.cam.pos
         self.cam.step(dt, ctrl)
@@ -133,6 +135,9 @@ class Game:
                 self.landing_active = True
                 self.landing_started = self.t
                 self.orbs = []
+                # Free flight: give enough time to reach the pad even at MIN_SPEED.
+                dist = float(np.linalg.norm(self.cam.pos - self.landing_zone["pos"]))
+                self.landing_grace = max(LANDING_GRACE, dist / FlightCamera.MIN_SPEED + LANDING_GRACE_MARGIN)
             else:
                 self.state = "lose"
 
@@ -149,7 +154,7 @@ class Game:
         if self.state != "play" or not self.landing_active:
             return
         z = self.landing_zone
-        if self.t > self.landing_started + LANDING_GRACE:
+        if self.t > self.landing_started + self.landing_grace:
             self.landing_active = False
             self.state = "lose"
             return

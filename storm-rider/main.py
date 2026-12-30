@@ -97,6 +97,7 @@ class App:
         self.game, self.buffer, self.lock = Game(seed), FrameBuffer(), threading.Lock()
         self.ctrl, self.warp = ZERO_CTRL, True
         self.feed = FakeFeed(self.buffer, self.sample_input, predict) if feed is None else feed
+        self.game.ai_dragon = getattr(self.feed, "ai_dragon", False)
         self.renderer = Renderer(ctx, size)
         self.fps, self.frame_ms = 0.0, []
 
