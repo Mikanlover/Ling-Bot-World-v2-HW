@@ -159,9 +159,16 @@ class LingBotWorldPipeline:
       pose_provider(chunk_id, n_latents) -> [n,4,4] framewise relative OpenCV poses for the chunk;
           replaces poses.npy (frame_num then sets the rollout length) and may raise to end it
       chunk_gate(chunk_id) is called before each chunk's pose sample and may block
+      prompt_provider(chunk_id) -> prompt text; switches the cross-attention context when it changes.
+          Prompts must be pre-encoded through preencode_prompts (or already be in the disk cache)
+          so the T5 encoder is never loaded in the live loop.
+      composite_input_provider(chunk_id, n_latents) -> dict with optional "prompt" and/or
+          "poses" ([n,4,4] relative poses); sampled once per chunk and applied atomically, taking
+          precedence over pose_provider/prompt_provider.
     """
 
     SUPPORTS_PROMPT_PROVIDER = True   # storm-rider: adds prompt_provider / preencode_prompts hooks
+    SUPPORTS_COMPOSITE_INPUT = True   # composite_input_provider: prompt + camera poses for one chunk
 
     def __init__(self, config, checkpoint_dir, device_id=0, rank=0, t5_cpu=False, pipe_dtype=torch.bfloat16,
                  local_attn_size=-1, sink_size=0, assets_dir=None, decoder_device_id=None):
@@ -208,6 +215,7 @@ class LingBotWorldPipeline:
         self.chunk_gate = None
         self.prompt_provider = None   # prompt_provider(chunk_id) -> prompt text, pre-encoded below
         self.preencode_prompts = []   # extra prompt strings encoded before the loop, not mid-run
+        self.composite_input_provider = None  # composite_input_provider(chunk_id, n_latents) -> dict | None
         self._y_cache = None  # (key, y): the I2V conditioning latent is a pure function of (image, F, h, w)
 
         self.model = load_dit_model(WanModelFast, checkpoint_dir, config.fast_checkpoint, config, torch.bfloat16,
@@ -374,11 +382,14 @@ class LingBotWorldPipeline:
         late_sample = os.environ.get("LINGBOT_LATE_SAMPLE", "1") if self.device.type == "cuda" else ""
         late_sample = late_sample if late_sample in ("1", "force") else ""
 
-        _extra = [p for p in getattr(self, "preencode_prompts", []) if p != input_prompt]
-        _contexts = self._encode_prompts([input_prompt] + _extra)
+        prompt_provider = getattr(self, "prompt_provider", None)
+        composite_provider = getattr(self, "composite_input_provider", None)
+        _prompts = list(dict.fromkeys([input_prompt] + [p for p in getattr(self, "preencode_prompts", []) if p]))
+        _contexts = self._encode_prompts(_prompts)
         context = _contexts[0]
-        prompt_contexts = dict(zip([input_prompt] + _extra, _contexts))
+        prompt_contexts = dict(zip(_prompts, _contexts))
         current_prompt = input_prompt
+        warned_prompts = set()
 
         # The provided intrinsics are for the original 480p image; transform them to (h, w).
         Ks = torch.from_numpy(np.load(os.path.join(action_path, "intrinsics.npy"))).float()
@@ -482,19 +493,41 @@ class LingBotWorldPipeline:
                 current_latent = latents_chunk[chunk_id]
                 current_condition = condition_chunk[chunk_id]
                 current_c2ws_plucker_emb = c2ws_plucker_emb_chunk[chunk_id]
-                if self.pose_provider is not None:
-                    rel = torch.from_numpy(np.asarray(self.pose_provider(chunk_id, chunk_size), dtype=np.float32)).to(self.device)
+                composite = None
+                if composite_provider is not None:
+                    composite = composite_provider(chunk_id, chunk_size)
+                want_prompt = composite.get("prompt") if composite else None
+                poses = composite.get("poses") if composite else None
+                if want_prompt is None and prompt_provider is not None:
+                    want_prompt = prompt_provider(chunk_id)
+                if poses is None and self.pose_provider is not None:
+                    poses = self.pose_provider(chunk_id, chunk_size)
+                if poses is not None:
+                    rel = torch.from_numpy(np.asarray(poses, dtype=np.float32)).to(self.device)
                     emb = get_plucker_embeddings(rel, Ks[:chunk_size], h, w)
                     emb = rearrange(emb, 'f (h c1) (w c2) c -> (f h w) (c c1 c2)', c1=int(h // lat_h), c2=int(w // lat_w))
                     current_c2ws_plucker_emb = rearrange(emb[None], 'b (f h w) c -> b c f h w',
                                                          f=chunk_size, h=lat_h, w=lat_w).to(self.param_dtype)
-                if self.prompt_provider is not None:
-                    want = self.prompt_provider(chunk_id)
-                    if want and want != current_prompt and want in prompt_contexts:
-                        context = prompt_contexts[want]
-                        current_prompt = want
-                        with torch.amp.autocast('cuda', dtype=self.param_dtype), torch.no_grad():
-                            self.model.init_crossattn_cache([context[0]] * batch_size, cross_kv_cache)
+                if want_prompt and want_prompt != current_prompt:
+                    if want_prompt not in prompt_contexts:
+                        # A prompt encoded in an earlier session may still be on disk; reuse it
+                        # without constructing/loading T5 inside the live loop.
+                        key = hashlib.sha256(want_prompt.encode('utf-8')).hexdigest()
+                        cached = self._t5_cache.get(key)
+                        path = os.path.join(self._t5_disk_cache_dir, key + '.pt')
+                        if cached is None and os.path.isfile(path):
+                            cached = [t.to(self.device) for t in torch.load(path, map_location='cpu')]
+                            self._t5_cache[key] = cached
+                        if cached is not None:
+                            prompt_contexts[want_prompt] = cached
+                    if want_prompt in prompt_contexts:
+                        context = prompt_contexts[want_prompt]
+                        current_prompt = want_prompt
+                        self.model.init_crossattn_cache([context[0]] * batch_size, cross_kv_cache)
+                    elif want_prompt not in warned_prompts:
+                        warned_prompts.add(want_prompt)
+                        logging.warning("prompt switch %r is not pre-encoded; keeping the current prompt",
+                                        want_prompt[:80])
                 kwargs = {
                     'context': [context[0]] * batch_size,
                     'seq_len': max_seq_len,

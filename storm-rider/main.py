@@ -113,13 +113,18 @@ class App:
         rolls forward over the AI latency, so the future view is predicted from the held controls.
         """
         with self.lock:
+            if self.game.cinematic or self.game.state != "play":   # AI landing / end card: no control
+                ctrl, fire = ZERO_CTRL, False
             self.ctrl = ctrl
             if fire:
                 self.game.shoot()
             self.game.step(dt, ctrl)
             events, self.game.events = self.game.events, []
         for e in events:
-            if e.startswith("prompt:"):
+            apply = getattr(self.feed, "apply_input", None)
+            if apply is not None:
+                apply(e)
+            elif isinstance(e, str) and e.startswith("prompt:"):
                 self.feed.set_prompt(e[7:])
 
     def restart(self):

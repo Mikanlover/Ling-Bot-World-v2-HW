@@ -293,7 +293,8 @@ class Renderer:
         ctx.enable(moderngl.DEPTH_TEST | moderngl.BLEND)
         ctx.blend_func = moderngl.SRC_ALPHA, moderngl.ONE_MINUS_SRC_ALPHA
         self._world(game, time_s)
-        self._foreground(cam, game, time_s)
+        if not (getattr(game, "cinematic", False) or getattr(game, "landed", False)):
+            self._foreground(cam, game, time_s)
         ctx.disable(moderngl.DEPTH_TEST | moderngl.BLEND)
         ctx.copy_framebuffer(self.scene, self.msaa)
 
@@ -321,18 +322,28 @@ class Renderer:
         # rings: thin banded hoops, alpha-blended so the colour stays gold over bright sky
         ctx.depth_mask = False
         ctx.blend_func = moderngl.SRC_ALPHA, moderngl.ONE_MINUS_SRC_ALPHA
-        for i, r in enumerate(game.rings):
-            if not -10 < (r["pos"] - cam.pos) @ cam.R[:, 2] < 420:
-                continue
-            if r["state"] == "passed":
-                col, glow, alpha = (.18, .95, .35), .8, .8
-            elif r["state"] == "missed":
-                col, glow, alpha = (.95, .12, .06), .7, .75
-            elif i == game.next_ring:
-                col, glow, alpha = (1.0, .62, .1), .95 + .12 * math.sin(t * 4), 1.0
-            else:
-                col, glow, alpha = (.62, .42, .16), .5, .65
-            self._draw("torus", scaled(r["R"], r["pos"], RING_R), col, glow=glow, fog=.0025, alpha=alpha, scales=-1.)
+        if not (getattr(game, "cinematic", False) or getattr(game, "landed", False)):
+            for i, r in enumerate(game.rings):
+                if not -10 < (r["pos"] - cam.pos) @ cam.R[:, 2] < 420:
+                    continue
+                if r["state"] == "passed":
+                    col, glow, alpha = (.18, .95, .35), .8, .8
+                elif r["state"] == "missed":
+                    col, glow, alpha = (.95, .12, .06), .7, .75
+                elif i == game.next_ring:
+                    col, glow, alpha = (1.0, .62, .1), .95 + .12 * math.sin(t * 4), 1.0
+                else:
+                    col, glow, alpha = (.62, .42, .16), .5, .65
+                self._draw("torus", scaled(r["R"], r["pos"], RING_R), col, glow=glow, fog=.0025, alpha=alpha, scales=-1.)
+
+        if getattr(game, "landing_active", False):
+            z = game.landing_zone
+            pulse = .82 + .18 * math.sin(t * 3.5)
+            pad_R = facing([0.0, -1.0, 0.0])
+            self._draw("torus", scaled(pad_R, z["pos"], z["radius"] * .62), (.28, .92, 1.0),
+                       glow=.9 * pulse, fog=.002, alpha=1.0)
+            self._draw("torus", scaled(pad_R, z["pos"], z["radius"] * .28), (.55, 1.0, .72),
+                       glow=.8, fog=.002, alpha=.9)
 
         # additive light sprites: orbs, fireballs, sparks
         ctx.blend_func = moderngl.ONE, moderngl.ONE
@@ -410,6 +421,35 @@ class Renderer:
                 s.blit(font.render(msg, True, (0, 0, 0)), (x + 2, y + 2))
             s.blit(font.render(msg, True, col), (x, y))
 
+        if getattr(game, "cinematic", False):
+            bar = 54
+            cx, cy = w // 2, h // 2
+            pygame.draw.rect(s, (0, 0, 0, 255), (0, 0, w, bar))
+            pygame.draw.rect(s, (0, 0, 0, 255), (0, h - bar, w, bar))
+            cap = "AI LANDING SEQUENCE  —  sit back"
+            img = self.title.render(cap, True, (232, 240, 250))
+            txt(cap, cx - img.get_width() // 2, h - bar + (bar - img.get_height()) // 2,
+                self.title, (232, 240, 250), shadow=True)
+            self.hud.write(pygame.image.tobytes(s, "RGBA"))
+            return
+
+        if game.state != "play" and getattr(game, "landed", False):
+            # Landing end card: keep the AI-generated end scene clean (no flight HUD/overlays).
+            cx, cy = w // 2, h // 2
+            bar = 54
+            pygame.draw.rect(s, (0, 0, 0, 255), (0, 0, w, bar))
+            pygame.draw.rect(s, (0, 0, 0, 255), (0, h - bar, w, bar))
+            pygame.draw.rect(s, (0, 0, 0, 130), (0, cy - 108, w, 216))
+            msg, col = "YOU LANDED SAFELY", (160, 240, 255)
+            img = self.big.render(msg, True, col)
+            s.blit(self.big.render(msg, True, (0, 0, 0)), (cx - img.get_width() // 2 + 3, cy - 64 + 3))
+            s.blit(img, (cx - img.get_width() // 2, cy - 64))
+            restart = "Press R to restart"
+            rw = self.font.size(restart)[0]
+            txt(restart, cx - rw // 2, cy + 32, self.font, (235, 235, 235))
+            self.hud.write(pygame.image.tobytes(s, "RGBA"))
+            return
+
         # top-left: health
         pygame.draw.rect(s, (10, 13, 20, 150), (18, 16, 356, 64), border_radius=10)
         pygame.draw.rect(s, (255, 225, 160, 55), (18, 16, 356, 64), 1, border_radius=10)
@@ -446,6 +486,10 @@ class Renderer:
         if game.t < 8 and game.state == "play":
             hint = "W/S speed  ·  A/D slip  ·  Q/E bank  ·  mouse look  ·  SPACE fire  ·  F1 telemetry  ·  F2 warp  ·  R restart"
             txt(hint, 22, h - 32, self.small, (232, 236, 242, 210), shadow=True)
+        if game.landing_active and game.state == "play":
+            hint = "LAND IN THE GLOWING ZONE"
+            img = self.title.render(hint, True, (170, 245, 255))
+            txt(hint, cx - img.get_width() // 2, h - 70, self.title, (170, 245, 255), shadow=True)
 
         if game.state != "play":
             pygame.draw.rect(s, (0, 0, 0, 165), (0, cy - 108, w, 216))
@@ -454,7 +498,9 @@ class Renderer:
             img = self.big.render(msg, True, col)
             s.blit(self.big.render(msg, True, (0, 0, 0)), (cx - img.get_width() // 2 + 3, cy - 64 + 3))
             s.blit(img, (cx - img.get_width() // 2, cy - 64))
-            txt("press R to fly again", cx - 80, cy + 32, self.font, (235, 235, 235))
+            restart = "Press R to restart"
+            rw = self.font.size(restart)[0]
+            txt(restart, cx - rw // 2, cy + 32, self.font, (235, 235, 235))
 
         if show_debug:
             lh = 19

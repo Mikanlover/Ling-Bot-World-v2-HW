@@ -12,6 +12,26 @@ MISS_DAMAGE, HIT_DAMAGE = 10, 15
 AIM_ASSIST = math.radians(8)           # shots snap to an orb this close to the crosshair
 STORM_AFTER = 4                        # rings
 TIME_LIMIT = 120.0                     # seconds to get through the course before the storm wins
+ASCEND_THUNDER_Y = 2.4                 # climb this far during the storm to call down thunder
+LANDING_T = (N_RINGS + 1) * RING_EVERY  # landing zone appears after the last ring (63 s)
+LANDING_DEPTH = 3.2                    # below the course rail
+LANDING_R, LANDING_Y = 10.0, -2.0      # zone radius; below this rail height is "on the ground"
+LANDING_ABOVE = LANDING_Y + LANDING_DEPTH   # 1.2 above the pad centre (last descent gate)
+LANDING_GRACE = 5.0                    # seconds from the zone appearing to touch down
+LANDING_SEQUENCE_S = 4.0               # AI-generated landing cutscene after entering the zone
+LANDING_PROMPTS = ("landing", "landing_touch", "landed")
+LANDING_PITCH = math.radians(-8.0)     # director looks down at the pad, then levels out
+
+
+def composite_event(prompt=None, ctrl=None, chunks=1):
+    """One atomic runtime input: a named prompt and optional 6-DoF camera action for the next chunk."""
+    event = {"kind": "composite_input", "input_types": ["prompt"]}
+    if prompt is not None:
+        event["prompt"] = prompt
+    if ctrl is not None:
+        event["input_types"].append("camera_actions")
+        event["camera_actions"] = {"steer": [float(v) for v in ctrl], "chunks": int(chunks)}
+    return event
 
 
 class Game:
@@ -25,6 +45,16 @@ class Game:
         self.hp, self.t, self.state = 100, 0.0, "play"
         self.passed = self.missed = self.kills = self.next_ring = 0
         self.storm, self.hurt, self.cooldown, self.flash = False, 0.0, 0.0, 0.0
+        self.thunder = self.landing_active = self.landed = False
+        self.cinematic = False
+        self.cutscene_t = 0.0
+        self.landing_started = 0.0
+        yaw, pitch, p = self.course.at(LANDING_T)
+        rail = rotation(yaw, pitch)
+        self.landing_zone = dict(pos=p + rail[:, 1] * LANDING_DEPTH, R=rail, radius=LANDING_R, t=LANDING_T)
+        self._cut_from = self.cam.pos.copy()
+        self._cut_yaw, self._cut_pitch = self.cam.yaw, self.cam.pitch
+        self._cut_yaw_to, self._cut_pitch_to = yaw, pitch
         self.orbs, self.fireballs, self.sparks, self.events = [], [], [], ["prompt:calm"]
         self.next_orb = 4.0
         self.rings = []
@@ -35,7 +65,7 @@ class Game:
             self.rings.append(dict(pos=p, R=R, state="ahead"))
 
     def shoot(self):
-        if self.state == "play" and self.cooldown <= 0:
+        if self.state == "play" and not self.cinematic and self.cooldown <= 0:
             self.cooldown = 0.3
             d = self.cam.R[:, 2]
             best = math.cos(AIM_ASSIST)
@@ -60,9 +90,16 @@ class Game:
             self.state = "lose"
             return
         self.ctrl = ctrl
+        if self.cinematic:
+            self._cinematic_step(dt)
+            return
         before = self.cam.pos
         self.cam.step(dt, ctrl)
         self._rings(before, self.cam.pos)
+        self._ascend_thunder(ctrl)
+        self._landing()
+        if self.cinematic:
+            return
         self._orbs(dt)
         self._fire(dt)
         for s in self.sparks:
@@ -89,11 +126,77 @@ class Game:
         self.next_ring += 1
         if self.next_ring == STORM_AFTER:
             self.storm = True
-            self.events.append("prompt:storm")
+            if not self.thunder:
+                self.events.append("prompt:storm")
         if self.next_ring == N_RINGS and self.state == "play":
-            self.state = "win" if self.passed >= RINGS_TO_WIN else "lose"
+            if self.passed >= RINGS_TO_WIN:
+                self.landing_active = True
+                self.landing_started = self.t
+                self.orbs = []
+            else:
+                self.state = "lose"
+
+    def _ascend_thunder(self, ctrl):
+        """Climbing high while the storm is running triggers the 'ascending thunder' composite input."""
+        if self.state != "play" or self.landing_active or self.thunder or not self.storm:
+            return
+        if self.cam.height >= ASCEND_THUNDER_Y:
+            self.thunder = True
+            self.events.append(composite_event("thunder", ctrl=ctrl, chunks=1))
+
+    def _landing(self):
+        """Land inside the marked zone to end the run (missing the zone loses the run)."""
+        if self.state != "play" or not self.landing_active:
+            return
+        z = self.landing_zone
+        if self.t > self.landing_started + LANDING_GRACE:
+            self.landing_active = False
+            self.state = "lose"
+            return
+        rel = self.cam.pos - z["pos"]
+        R = z["R"]
+        horiz = math.hypot(float(rel @ R[:, 0]), float(rel @ R[:, 2]))
+        above = float(-(rel @ R[:, 1]))               # world vertical offset above the pad (up positive)
+        if horiz <= z["radius"] and above <= LANDING_ABOVE:
+            self.landing_active = False
+            self.cinematic = True
+            self.cutscene_t = 0.0
+            self.storm = False
+            self.orbs, self.fireballs, self.sparks = [], [], []
+            self._cut_from = self.cam.pos.copy()
+            self._cut_yaw, self._cut_pitch = self.cam.yaw, self.cam.pitch
+            yaw, pitch, _ = self.course.at(z["t"])
+            self._cut_yaw_to, self._cut_pitch_to = yaw, pitch
+            self.events.append({"kind": "cutscene", "input_types": ["prompt_sequence"],
+                                "prompt_sequence": list(LANDING_PROMPTS)})
+
+    def _cinematic_step(self, dt):
+        """AI-directed landing: player input is ignored while the director glides the dragon onto the pad."""
+        self.cutscene_t += dt
+        cam = self.cam
+        u = min(1.0, self.cutscene_t / LANDING_SEQUENCE_S)
+        ease = u * u * (3 - 2 * u)
+        cam.pitch_offset = LANDING_PITCH * math.sin(math.pi * u)
+        pad = self.landing_zone["pos"]
+        cam.pos = self._cut_from + (pad - self._cut_from) * ease
+        dyaw = (self._cut_yaw_to - self._cut_yaw + math.pi) % (2 * math.pi) - math.pi
+        cam.yaw = self._cut_yaw + dyaw * ease
+        cam.pitch = self._cut_pitch + (self._cut_pitch_to - self._cut_pitch) * ease
+        cam.roll = cam.roll * (1.0 - ease)
+        cam.speed = cam.vx = 0.0
+        cam.vel = np.zeros(3)
+        if self.cutscene_t >= LANDING_SEQUENCE_S:      # cutscene ends: level view, parked on the pad
+            cam.pitch_offset = 0.0
+            cam.pos = np.array(pad, dtype=float)
+            cam.yaw, cam.pitch = self._cut_yaw_to, self._cut_pitch_to
+            cam.roll = 0.0
+            self.cinematic = False
+            self.landed = True
+            self.state = "win"
 
     def _orbs(self, dt):
+        if self.landing_active:
+            return
         if self.t >= self.next_orb:
             self.next_orb = self.t + (3.5 if self.storm else 5.0)
             # fired at where the player would be without dodging: sidestep/roll away or shoot it
@@ -133,9 +236,23 @@ class Game:
             self.sparks.append(dict(pos=pos.copy(), v=v * 8 + self.cam.R[:, 2] * 8, life=float(self.rng.uniform(.3, .9)), color=color))
 
 
+def seek(cam, target):
+    """6-DoF controls that point the dragon's nose at a world point and throttle toward it."""
+    R0 = rotation(cam.yaw, cam.pitch)                  # roll does not change the flight direction
+    q = R0.T @ (target - cam.pos)
+    yaw_rate = max(-cam.MAX_YAW_RATE, min(cam.MAX_YAW_RATE, 2.5 * math.atan2(q[0], q[2])))
+    pitch_rate = max(-cam.MAX_PITCH_RATE, min(cam.MAX_PITCH_RATE,
+                                               2.5 * math.atan2(-q[1], math.hypot(q[0], q[2]))))
+    roll = max(-1.0, min(1.0, yaw_rate / cam.MAX_YAW_RATE * 1.5))
+    throttle = max(0.2, min(1.0, (float(np.linalg.norm(q)) - 15.0) / 25.0))
+    return throttle, 0.0, roll, yaw_rate, pitch_rate
+
+
 def autopilot(game):
     """Flies the dragon through the hoops: nose to the next ring, bank, strafe orbs, shoot."""
     c = game.cam
+    if game.landing_active:
+        return seek(c, game.landing_zone["pos"]), False
     if game.next_ring >= N_RINGS:
         return ZERO_CTRL, False
     R0 = rotation(c.yaw, c.pitch)                       # roll does not change the flight direction

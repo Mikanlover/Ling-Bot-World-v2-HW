@@ -139,10 +139,24 @@ class FlightCamera:
         self.pos = np.array(p, dtype=float)
         self.speed, self.vx = self.CRUISE, 0.0
         self.vel = np.zeros(3)
+        self.pitch_offset = self.yaw_offset = 0.0   # scripted/cinematic look offsets
 
     @property
     def R(self):
-        return rotation(self.yaw, self.pitch, self.roll)
+        return rotation(self.yaw + self.yaw_offset, self.pitch + self.pitch_offset, self.roll)
+
+    @property
+    def rail_offset(self):
+        """(sideways, height) from the course rail at this time; height is up (y is down in camera axes)."""
+        yaw, pitch, p = self.course.at(self.t)
+        rail = rotation(yaw, pitch)
+        d = self.pos - p
+        return float(d @ rail[:, 0]), float(-(d @ rail[:, 1]))
+
+    @property
+    def height(self):
+        """Height above the course rail (positive is up), the 6-DoF equivalent of the old rail y."""
+        return self.rail_offset[1]
 
     @property
     def T(self):
