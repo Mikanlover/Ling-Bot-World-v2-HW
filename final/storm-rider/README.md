@@ -1,6 +1,6 @@
 # Storm Rider
 
-**Authors:** Wang SiYuan, NOUVEAU Remi, Li Jiachen
+**Authors:** Wang SiYuan (122020184), NOUVEAU Remi (326040016), Li Jiachen (326040013)
 
 A closed-loop dragon-riding game built around the LingBot-World 2.0 (1.3B) real-time world model.
 

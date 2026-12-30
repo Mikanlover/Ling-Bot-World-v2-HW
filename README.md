@@ -1,6 +1,6 @@
 # LingBot-World 2.0 realtime
 
-> **CSC4140 final project (AI Option) — Storm Rider.** Authors: Wang SiYuan, NOUVEAU Remi, Li Jiachen. The game built on this engine lives in
+> **CSC4140 final project (AI Option) — Storm Rider.** Authors: Wang SiYuan (122020184), NOUVEAU Remi (326040016), Li Jiachen (326040013). The game built on this engine lives in
 > [`storm-rider/`](storm-rider/). Launch instructions are in
 > [`storm-rider/README.md`](storm-rider/README.md), the AI disclosure is in
 > [`AI_Usage_Log.md`](AI_Usage_Log.md), and the technical report PDF is
